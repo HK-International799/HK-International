@@ -424,11 +424,11 @@ export default function Sidebar({ collapsed, onToggle }) {
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-5 border-b border-gray-100">
         {!collapsed && (
-          <div>
-            <h1 className="text-lg font-bold text-gray-800 tracking-wide">
+          <div className=" px-6 py-1 rounded-2xl border-t border-b">
+            <h1 className="text-2xl font-extrabold text-orange-600 tracking-wide">
               LMS Admin
             </h1>
-            <p className="text-[11px] text-gray-400">Control Panel</p>
+            <p className="text-lg text-blue-400 font-bold">Control Panel</p>
           </div>
         )}
         <button

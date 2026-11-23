@@ -1,12 +1,3 @@
-// /**
-//  * DocumentAnnotatorModal.jsx
-//  *
-//  * Full-screen modal wrapping <DocumentAnnotator>.
-//  *
-//  * FIX: Now passes feedback, totalScore, and maxMarks props down to
-//  *      DocumentAnnotator so the "Download Reviewed Assignment" button
-//  *      can include them in the final PDF.
-//  */
 
 // import { useEffect } from "react";
 // import DocumentAnnotator from "./DocumentAnnotator";
@@ -22,10 +13,12 @@
 //   annotations = [],
 //   onChange,
 //   readOnly = false,
-//   // FIX: New props needed for "Download Reviewed" feature
 //   feedback = "",
 //   totalScore = null,
 //   maxMarks = null,
+//   // FIX: Optional rich context the parent can pass so the "Download Reviewed"
+//   // PDF includes student, assignment, submission, evaluation and review meta.
+//   reportContext = null,
 // }) {
 //   // Lock body scroll when open
 //   useEffect(() => {
@@ -39,22 +32,20 @@
 //     };
 //   }, [open]);
 
-//   // Close on Escape — but DocumentAnnotator also listens for Escape
-//   // to cancel active annotation type, so we only close if no active type
-//   // This is handled inside DocumentAnnotator; modal just provides the backdrop.
+//   // Close on Escape — only when no annotation type is active.
+//   // DocumentAnnotator's own Escape handler runs first (capture phase)
+//   // and stops propagation when cancelling an active annotation type.
 //   useEffect(() => {
 //     if (!open) return;
 //     const handler = (e) => {
-//       // Only close modal on Escape if no annotator toolbar is active
-//       // (DocumentAnnotator's own Escape handler runs first and stops propagation
-//       //  if an annotation type is active)
 //       if (e.key === "Escape") onClose?.();
 //     };
 //     window.addEventListener("keydown", handler);
 //     return () => window.removeEventListener("keydown", handler);
 //   }, [open, onClose]);
 
-//   if (!open || !fileUrl) return null;
+//   // FIX: Only bail if not open — let DocumentAnnotator handle missing fileUrl
+//   if (!open) return null;
 
 //   return (
 //     <div
@@ -64,9 +55,9 @@
 //         zIndex: 9999,
 //         display: "flex",
 //         alignItems: "stretch",
-//         background: "rgba(15,23,42,0.6)",
+//         background: "rgba(15,23,42,0.7)",
 //         backdropFilter: "blur(6px)",
-//         animation: "fadeIn 0.15s ease",
+//         animation: "daFadeIn 0.15s ease",
 //       }}
 //       onClick={(e) => {
 //         // Close on backdrop click
@@ -82,8 +73,9 @@
 //           overflow: "hidden",
 //           display: "flex",
 //           flexDirection: "column",
-//           boxShadow: "0 32px 80px rgba(0,0,0,0.6)",
-//           animation: "slideUp 0.2s ease",
+//           background: "#0f172a",
+//           boxShadow: "0 32px 80px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.05)",
+//           animation: "daSlideUp 0.2s ease",
 //         }}
 //       >
 //         <DocumentAnnotator
@@ -94,10 +86,10 @@
 //           onChange={onChange}
 //           readOnly={readOnly}
 //           onClose={onClose}
-//           // FIX: Pass review context for "Download Reviewed" button
 //           feedback={feedback}
 //           totalScore={totalScore}
 //           maxMarks={maxMarks}
+//           reportContext={reportContext}
 //           onSave={async (updatedAnnotations) => {
 //             if (!submissionId) return;
 //             await saveAnnotations(submissionId, updatedAnnotations);
@@ -106,12 +98,13 @@
 //       </div>
 
 //       <style>{`
-//         @keyframes fadeIn  { from { opacity: 0 }               to { opacity: 1 } }
-//         @keyframes slideUp { from { transform: translateY(16px); opacity: 0 } to { transform: translateY(0); opacity: 1 } }
+//         @keyframes daFadeIn  { from { opacity: 0 } to { opacity: 1 } }
+//         @keyframes daSlideUp { from { transform: translateY(20px); opacity: 0 } to { transform: translateY(0); opacity: 1 } }
 //       `}</style>
 //     </div>
 //   );
 // }
+
 
 
 
@@ -130,7 +123,7 @@
  * "Download Reviewed Assignment" button can include them in the final PDF.
  */
 
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import DocumentAnnotator from "./DocumentAnnotator";
 import { saveAnnotations } from "../../services/assignmentService";
 
@@ -151,6 +144,18 @@ export default function DocumentAnnotatorModal({
   // PDF includes student, assignment, submission, evaluation and review meta.
   reportContext = null,
 }) {
+  // FIX: DocumentAnnotator registers a "commit open editor" function here.
+  // Every close path (Esc, backdrop, X) flushes it first so a half-typed
+  // text/mark annotation reaches `onChange` before the parent auto-saves.
+  const flushRef = useRef(null);
+  const requestClose = useCallback(() => {
+    try {
+      flushRef.current?.();
+    } finally {
+      onClose?.();
+    }
+  }, [onClose]);
+
   // Lock body scroll when open
   useEffect(() => {
     if (open) {
@@ -169,11 +174,11 @@ export default function DocumentAnnotatorModal({
   useEffect(() => {
     if (!open) return;
     const handler = (e) => {
-      if (e.key === "Escape") onClose?.();
+      if (e.key === "Escape") requestClose();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [open, onClose]);
+  }, [open, requestClose]);
 
   // FIX: Only bail if not open — let DocumentAnnotator handle missing fileUrl
   if (!open) return null;
@@ -192,7 +197,7 @@ export default function DocumentAnnotatorModal({
       }}
       onClick={(e) => {
         // Close on backdrop click
-        if (e.target === e.currentTarget) onClose?.();
+        if (e.target === e.currentTarget) requestClose();
       }}
     >
       <div
@@ -216,7 +221,8 @@ export default function DocumentAnnotatorModal({
           annotations={annotations}
           onChange={onChange}
           readOnly={readOnly}
-          onClose={onClose}
+          onClose={requestClose}
+          flushRef={flushRef}
           feedback={feedback}
           totalScore={totalScore}
           maxMarks={maxMarks}

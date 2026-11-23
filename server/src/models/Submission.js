@@ -1,6 +1,5 @@
 
 
-
 // import mongoose from "mongoose";
 
 // const submissionSchema = new mongoose.Schema(
@@ -147,6 +146,40 @@
 //       generatedAt: { type: Date, default: null },
 //       accepted: { type: Boolean, default: false },
 //     },
+
+//     // ── Admin management of submissions (additive) ─────────────────────────
+//     // Lets the UI clearly flag submissions that an administrator uploaded
+//     // on the learner's behalf or later edited / replaced. Defaults keep
+//     // every existing learner submission exactly as it was.
+//     submittedByAdmin: { type: Boolean, default: false },
+//     adminSubmittedBy: {
+//       type: mongoose.Schema.Types.ObjectId,
+//       ref: "User",
+//       default: null,
+//     },
+//     adminSubmittedAt: { type: Date, default: null },
+//     lastAdminModifiedBy: {
+//       type: mongoose.Schema.Types.ObjectId,
+//       ref: "User",
+//       default: null,
+//     },
+//     lastAdminModifiedAt: { type: Date, default: null },
+//     // Per-submission audit trail of administrative actions (the global
+//     // AuditLog collection also records every action, including deletes).
+//     adminActivity: [
+//       {
+//         action: {
+//           type: String,
+//           enum: ["uploaded", "edited", "file_replaced"],
+//           required: true,
+//         },
+//         performedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+//         performedAt: { type: Date, default: Date.now },
+//         note: { type: String, default: "" },
+//         gradingReset: { type: Boolean, default: false },
+//         changes: { type: mongoose.Schema.Types.Mixed, default: null },
+//       },
+//     ],
 //   },
 //   { timestamps: true }
 // );
@@ -159,7 +192,43 @@
 
 
 
+
+
 import mongoose from "mongoose";
+
+// FIX: Document annotation sub-schema extracted so the live `annotations`
+// array and each `submissionHistory` entry share ONE definition.
+// Additive only: the 5 legacy types and `note` are unchanged, so existing
+// documents load and save exactly as before (new fields default to ""/null).
+export const ANNOTATION_TYPE_ENUM = [
+  "correct",
+  "wrong",
+  "partial",
+  "note",
+  "star",
+  "text", // free-text reviewer feedback
+  "mark", // numeric mark written on the page
+];
+
+const annotationSchema = new mongoose.Schema(
+  {
+    id: { type: String, required: true },          // uid generated on frontend
+    page: { type: Number, required: true },        // 1-based page number
+    xPct: { type: Number, required: true },        // 0-100 % from left
+    yPct: { type: Number, required: true },        // 0-100 % from top
+    type: {
+      type: String,
+      enum: ANNOTATION_TYPE_ENUM,
+      required: true,
+    },
+    note: { type: String, default: "" },           // legacy label/comment
+    text: { type: String, default: "", maxlength: 2000 }, // type:"text"
+    marks: { type: Number, default: null, min: 0 },       // type:"mark"
+    wPct: { type: Number, default: null },         // text box width, % of page width
+  },
+  // NOTE: default `_id` kept on purpose — the previous inline definition
+  // produced one per annotation, so existing stored rows keep their shape.
+);
 
 const submissionSchema = new mongoose.Schema(
   {
@@ -212,20 +281,8 @@ const submissionSchema = new mongoose.Schema(
     // ✅ NEW: Document-level annotations placed by admin on the PDF/DOCX viewer
     // Each entry stores the exact page + % position so they render at the
     // correct spot regardless of zoom level or viewport size.
-    annotations: [
-      {
-        id: { type: String, required: true },          // uid generated on frontend
-        page: { type: Number, required: true },        // 1-based page number
-        xPct: { type: Number, required: true },        // 0-100 % from left
-        yPct: { type: Number, required: true },        // 0-100 % from top
-        type: {
-          type: String,
-          enum: ["correct", "wrong", "partial", "note", "star"],
-          required: true,
-        },
-        note: { type: String, default: "" },           // optional label/comment
-      },
-    ],
+    // FIX: now uses the shared annotationSchema (adds "text" / "mark").
+    annotations: [annotationSchema],
 
     status: {
       type: String,
@@ -283,6 +340,9 @@ const submissionSchema = new mongoose.Schema(
         totalScore: { type: Number, default: null },
         feedback: { type: String, default: "" },
         status: { type: String, default: "" },
+        // FIX: snapshot of the reviewer's document annotations for this
+        // attempt (previously discarded on resubmission).
+        annotations: { type: [annotationSchema], default: [] },
       },
     ],
 

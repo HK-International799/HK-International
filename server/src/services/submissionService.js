@@ -1,4 +1,5 @@
 
+
 // import Submission from "../models/Submission.js";
 // import Answer from "../models/Answer.js";
 // import Assignment from "../models/Assignment.js";
@@ -392,7 +393,9 @@
 //         "assignmentId",
 //         "title totalMarks dueDate courseId assessmentType requireAdminApproval",
 //       )
-//       .sort({ createdAt: -1 })
+//       .populate("adminSubmittedBy", "name")
+//       .populate("lastAdminModifiedBy", "name")
+//       .sort({ createdAt: -1, _id: -1 })
 //       .skip(skip)
 //       .limit(Number(limit)),
 //     Submission.countDocuments(filter),
@@ -431,13 +434,19 @@
 //       },
 //     })
 //     .populate("gradedBy", "name email")
-//     .populate("approvedBy", "name email");
+//     .populate("approvedBy", "name email")
+//     .populate("adminSubmittedBy", "name")
+//     .populate("lastAdminModifiedBy", "name")
+//     .populate("adminActivity.performedBy", "name");
 
 //   if (!submission) throw new ApiError(404, "Submission not found");
 
 //   if (user.role === "student") {
 //     if (submission.studentId._id.toString() !== user._id.toString())
 //       throw new ApiError(403, "Access denied");
+//     // Internal admin notes / audit entries are staff-only. (In-memory only —
+//     // this document is never saved.)
+//     submission.adminActivity = [];
 //   } else if (user.role === "tutor") {
 //     const assignment = submission.assignmentId;
 //     if (
@@ -1208,6 +1217,15 @@
 //     .populate("assignmentId", "title totalMarks");
 // };
 
+// // Shared with services/adminSubmissionService.js so submissions an admin
+// // uploads on a learner's behalf are auto-graded by exactly the same rules.
+// export { runAutoGrading, computePassFail };
+
+
+
+
+
+
 
 
 
@@ -1218,6 +1236,10 @@ import Answer from "../models/Answer.js";
 import Assignment from "../models/Assignment.js";
 import User from "../models/User.js";
 import ApiError from "../utils/ApiError.js";
+import {
+  sanitizeAnnotations,
+  canStudentSeeAnnotations,
+} from "../utils/annotationValidator.js";
 import {
   uploadPdfToCloudinary,
   deletePdfFromCloudinary,
@@ -1502,6 +1524,12 @@ export const getMySubmissionService = async (assignmentId, studentId) => {
 
   const result = submission.toObject({ virtuals: true });
 
+  // FIX: reviewer annotations stay hidden from the learner until the
+  // submission is graded (and approved, when approval is required).
+  if (!canStudentSeeAnnotations(submission, submission.assignmentId)) {
+    result.annotations = [];
+  }
+
   if (!canShowAnswers) {
     if (result.assignmentId?.questions) {
       result.assignmentId.questions = result.assignmentId.questions.map(
@@ -1660,6 +1688,11 @@ export const getSubmissionByIdService = async (id, user) => {
     // Internal admin notes / audit entries are staff-only. (In-memory only —
     // this document is never saved.)
     submission.adminActivity = [];
+    // FIX: hide reviewer annotations until graded/approved (Decision 3).
+    // Same in-memory-only pattern as adminActivity above.
+    if (!canStudentSeeAnnotations(submission, submission.assignmentId)) {
+      submission.annotations = [];
+    }
   } else if (user.role === "tutor") {
     const assignment = submission.assignmentId;
     if (
@@ -1703,6 +1736,15 @@ export const gradeSubmissionService = async (
       `Score (${totalScore}) cannot exceed total marks (${maxMarks})`,
     );
 
+  // FIX: Sanitise document annotations through the shared validator (it
+  // keeps text/marks/wPct, which the old inline whitelist dropped). Done
+  // BEFORE any writes so an over-max mark (400) leaves nothing half-saved.
+  // Resolve which field was provided (frontend may send either name).
+  const incomingDocAnnotations = docAnnotations ?? documentAnnotations;
+  const cleanDocAnnotations = Array.isArray(incomingDocAnnotations)
+    ? sanitizeAnnotations(incomingDocAnnotations, { maxMarks })
+    : null;
+
   if (questionGrades.length > 0) {
     const updateOps = questionGrades.map(({ answerId, marks, isCorrect }) =>
       Answer.findByIdAndUpdate(answerId, {
@@ -1735,29 +1777,10 @@ export const gradeSubmissionService = async (
   if (reviewAnnotations.length > 0)
     submission.reviewAnnotations = reviewAnnotations;
 
-  // FIX: Save document annotations when grading.
-  // Resolve which field was provided (frontend may send either name)
-  const incomingDocAnnotations = docAnnotations ?? documentAnnotations;
-  if (Array.isArray(incomingDocAnnotations)) {
-    const VALID_TYPES = ["correct", "wrong", "partial", "note", "star"];
-    submission.annotations = incomingDocAnnotations
-      .filter(
-        (a) =>
-          a &&
-          typeof a.id === "string" &&
-          typeof a.page === "number" &&
-          typeof a.xPct === "number" &&
-          typeof a.yPct === "number" &&
-          VALID_TYPES.includes(a.type),
-      )
-      .map((a) => ({
-        id: a.id,
-        page: a.page,
-        xPct: a.xPct,
-        yPct: a.yPct,
-        type: a.type,
-        note: typeof a.note === "string" ? a.note : "",
-      }));
+  // FIX: Save document annotations when grading (sanitised above). Omitting
+  // the field entirely still leaves existing annotations untouched.
+  if (cleanDocAnnotations) {
+    submission.annotations = cleanDocAnnotations;
   }
 
   await submission.save();
@@ -1777,9 +1800,10 @@ export const gradeSubmissionService = async (
  * Called by: PATCH /api/submissions/:id/annotations
  */
 export const saveAnnotationsService = async (id, annotations, user) => {
+  // FIX: also populate totalMarks so mark annotations can be bounded.
   const submission = await Submission.findById(id).populate(
     "assignmentId",
-    "createdBy",
+    "createdBy totalMarks",
   );
   if (!submission) throw new ApiError(404, "Submission not found");
 
@@ -1795,25 +1819,10 @@ export const saveAnnotationsService = async (id, annotations, user) => {
     throw new ApiError(403, "Students cannot save annotations");
   }
 
-  const VALID_TYPES = ["correct", "wrong", "partial", "note", "star"];
-  const clean = (Array.isArray(annotations) ? annotations : [])
-    .filter(
-      (a) =>
-        a &&
-        typeof a.id === "string" &&
-        typeof a.page === "number" &&
-        typeof a.xPct === "number" &&
-        typeof a.yPct === "number" &&
-        VALID_TYPES.includes(a.type),
-    )
-    .map((a) => ({
-      id: a.id,
-      page: a.page,
-      xPct: a.xPct,
-      yPct: a.yPct,
-      type: a.type,
-      note: typeof a.note === "string" ? a.note : "",
-    }));
+  // FIX: shared sanitizer replaces the duplicated inline whitelist.
+  const clean = sanitizeAnnotations(annotations, {
+    maxMarks: Number(submission.assignmentId?.totalMarks || 0),
+  });
 
   submission.annotations = clean;
   await submission.save();
@@ -1964,6 +1973,11 @@ export const resubmitAssignmentService = async ({
     totalScore: submission.totalScore,
     feedback: submission.feedback,
     status: submission.status,
+    // FIX: keep the reviewer's annotations for this attempt — they are
+    // reset below and were previously lost for good.
+    annotations: (submission.annotations || []).map((a) =>
+      typeof a?.toObject === "function" ? a.toObject() : a,
+    ),
   });
 
   // ============================================================

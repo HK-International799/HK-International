@@ -1,5 +1,6 @@
 
 
+
 // import { useCallback, useEffect, useRef, useState } from "react";
 // import { useNavigate, useParams } from "react-router-dom";
 // import AdminLayout from "../../components/layout/AdminLayout";
@@ -457,6 +458,24 @@
 //                   <ShieldCheck size={11} className="inline mr-1" />
 //                   Approved
 //                 </Badge>
+//               )}
+//               {/* Admin-managed submission markers (additive) */}
+//               {submission.submittedByAdmin && (
+//                 <span
+//                   className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 bg-indigo-50 rounded-full px-2.5 py-1"
+//                   title={submission.adminSubmittedAt ? new Date(submission.adminSubmittedAt).toLocaleString() : ""}
+//                 >
+//                   <ShieldCheck size={11} /> Uploaded by{" "}
+//                   {submission.adminSubmittedBy?.name || "an administrator"}
+//                 </span>
+//               )}
+//               {!submission.submittedByAdmin && submission.lastAdminModifiedAt && (
+//                 <span
+//                   className="inline-flex items-center gap-1 text-xs font-medium text-orange-700 bg-orange-50 rounded-full px-2.5 py-1"
+//                   title={new Date(submission.lastAdminModifiedAt).toLocaleString()}
+//                 >
+//                   Edited by {submission.lastAdminModifiedBy?.name || "an administrator"}
+//                 </span>
 //               )}
 //             </div>
 //           </div>
@@ -1034,6 +1053,9 @@
 
 
 
+
+
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import AdminLayout from "../../components/layout/AdminLayout";
@@ -1124,9 +1146,18 @@ export default function SubmissionReview() {
 
   // Document annotator modal
   const [annotatorOpen, setAnnotatorOpen] = useState(false);
-  const [docAnnotations, setDocAnnotations] = useState([]);
+  const [docAnnotations, setDocAnnotationsState] = useState([]);
   const annotationsAtModalOpenRef = useRef([]);
   const [autoSavingAnnotations, setAutoSavingAnnotations] = useState(false);
+  // FIX: mirror of docAnnotations updated synchronously. The modal commits an
+  // open text/mark editor via onChange *immediately* before calling onClose,
+  // so handleAnnotatorClose must read the latest list, not its stale closure.
+  const docAnnotationsRef = useRef([]);
+  const setDocAnnotations = useCallback((next) => {
+    docAnnotationsRef.current = next;
+    setDocAnnotationsState(next);
+  }, []);
+  const [docMarksMsg, setDocMarksMsg] = useState("");
 
   // ✅ Module 5/6 — AI grading + approval workflow state
   const [aiLoading, setAiLoading] = useState(false);
@@ -1138,13 +1169,18 @@ export default function SubmissionReview() {
   const feedbackRef = useAutoExpand(feedback);
 
   // Auto-calculate total from per-question grades
+  // FIX: only when the submission actually has text answers. For file-based
+  // submissions questionGrades is always {}, and this effect used to overwrite
+  // a manually entered (or loaded) score with "0".
+  const hasTextAnswers = (submission?.answers?.length || 0) > 0;
   useEffect(() => {
+    if (!hasTextAnswers) return;
     const total = Object.values(questionGrades).reduce(
       (sum, g) => sum + (g.marks || 0),
       0,
     );
     setTotalScore(String(total));
-  }, [questionGrades]);
+  }, [questionGrades, hasTextAnswers]);
 
   useEffect(() => {
     loadSubmission();
@@ -1212,7 +1248,7 @@ export default function SubmissionReview() {
   // Auto-save annotations when modal closes if they changed
   const handleAnnotatorClose = useCallback(async () => {
     const prev = annotationsAtModalOpenRef.current || [];
-    const curr = docAnnotations || [];
+    const curr = docAnnotationsRef.current || [];
     const changed = JSON.stringify(prev) !== JSON.stringify(curr);
 
     // Close the modal optimistically — the save runs in the background and
@@ -1232,6 +1268,12 @@ export default function SubmissionReview() {
         await loadSubmission();
       } catch (err) {
         console.error("Auto-save annotations failed:", err);
+        // FIX: surface server validation errors (e.g. a mark above total
+        // marks) instead of failing silently.
+        setError(
+          err.response?.data?.message ||
+            "Auto-saving annotations failed. Open the document and click Save Annotations to retry.",
+        );
         // Keep the in-memory annotations so the user can retry; do NOT roll
         // back to annotationsAtModalOpenRef — that would silently destroy
         // their work.
@@ -1239,12 +1281,12 @@ export default function SubmissionReview() {
         setAutoSavingAnnotations(false);
       }
     }
-  }, [docAnnotations, submission?._id, loadSubmission]);
+  }, [submission?._id, loadSubmission]);
 
   const handleAnnotatorOpen = useCallback(() => {
-    annotationsAtModalOpenRef.current = [...(docAnnotations || [])];
+    annotationsAtModalOpenRef.current = [...(docAnnotationsRef.current || [])];
     setAnnotatorOpen(true);
-  }, [docAnnotations]);
+  }, []);
 
   const handleGrade = async () => {
     if (totalScore === "" || totalScore === null) {
@@ -1425,6 +1467,34 @@ export default function SubmissionReview() {
       ? Math.min(100, (Number(totalScore) / maxMarks) * 100)
       : 0;
 
+  // FIX: text / mark annotation summary for the tile, stats and the
+  // "Use as total score" helper.
+  const docMarkAnns = docAnnotations.filter(
+    (a) =>
+      a.type === "mark" &&
+      a.marks !== null &&
+      a.marks !== undefined &&
+      Number.isFinite(Number(a.marks)),
+  );
+  const docTextCount = docAnnotations.filter(
+    (a) => a.type === "text" && String(a.text || "").trim(),
+  ).length;
+  const docMarksSum = docMarkAnns.reduce((s, a) => s + Number(a.marks), 0);
+  const fmtNum = (n) => String(Math.round(n * 100) / 100);
+
+  // Marks on the document never auto-write the total (Decision 2); this
+  // button does, rounded to 0.5 and capped at maxMarks.
+  const handleUseDocMarks = () => {
+    let v = Math.round(docMarksSum * 2) / 2;
+    let msg = `Total score set to ${fmtNum(v)} from the marks on the document.`;
+    if (maxMarks > 0 && v > maxMarks) {
+      msg = `Marks on the document add up to ${fmtNum(v)}, which exceeds the total marks — capped at ${maxMarks}.`;
+      v = maxMarks;
+    }
+    setTotalScore(String(v));
+    setDocMarksMsg(msg);
+  };
+
   const gradeColor =
     percentage >= 70 ? "text-emerald-600" :
     percentage >= 40 ? "text-orange-500" :
@@ -1553,6 +1623,11 @@ export default function SubmissionReview() {
                       {docAnnotations.length > 0 && (
                         <span className="ml-2 text-indigo-500 font-medium">
                           · {docAnnotations.length} annotation{docAnnotations.length !== 1 ? "s" : ""} saved
+                          {(docTextCount > 0 || docMarkAnns.length > 0) && (
+                            <span className="text-red-500">
+                              {" "}({docTextCount} text, {docMarkAnns.length} mark{docMarkAnns.length !== 1 ? "s" : ""})
+                            </span>
+                          )}
                         </span>
                       )}
                     </p>
@@ -1742,7 +1817,10 @@ export default function SubmissionReview() {
                   min={0}
                   max={maxMarks || undefined}
                   value={totalScore}
-                  onChange={(e) => setTotalScore(e.target.value)}
+                  onChange={(e) => {
+                    setTotalScore(e.target.value);
+                    setDocMarksMsg("");
+                  }}
                   className="w-full px-4 py-3 border border-gray-200 rounded-xl text-2xl font-bold focus:outline-none focus:ring-2 focus:ring-indigo-200 text-center"
                   placeholder="0"
                 />
@@ -1762,6 +1840,31 @@ export default function SubmissionReview() {
                     <p className={`text-sm font-semibold mt-1.5 text-right ${gradeColor}`}>
                       {percentage.toFixed(1)}%
                     </p>
+                  </div>
+                )}
+
+                {/* FIX: marks placed on the document → optional total */}
+                {docMarkAnns.length > 0 && (
+                  <div className="mt-3 rounded-xl border border-red-100 bg-red-50/60 px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-red-700">
+                        Marks placed on document:{" "}
+                        <span className="font-bold">{fmtNum(docMarksSum)}</span>
+                        {maxMarks > 0 && (
+                          <span className="text-red-400"> / {maxMarks}</span>
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleUseDocMarks}
+                        className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white border border-red-200 text-red-600 hover:bg-red-100 transition flex-shrink-0"
+                      >
+                        Use as total score
+                      </button>
+                    </div>
+                    {docMarksMsg && (
+                      <p className="text-[11px] text-red-500 mt-1.5">{docMarksMsg}</p>
+                    )}
                   </div>
                 )}
               </div>
@@ -1802,6 +1905,11 @@ export default function SubmissionReview() {
                           <Loader2 size={10} className="animate-spin text-indigo-500" />
                         )}
                         {docAnnotations.length}
+                        {(docTextCount > 0 || docMarkAnns.length > 0) && (
+                          <span className="text-gray-400 font-normal">
+                            ({docTextCount} text · {docMarkAnns.length} marks)
+                          </span>
+                        )}
                       </span>
                     ),
                   },
