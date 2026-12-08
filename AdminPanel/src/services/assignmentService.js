@@ -1,7 +1,6 @@
 
 
 
-
 // import api from "./api";
 
 // // ─── Assignments ─────────────────────────────────────────────
@@ -124,8 +123,37 @@
 //   return res.data.data;
 // };
 
+// // ── Admin management of learner submissions (admin / super_admin only) ────
+// // Learners enrolled in the assessment's course, with their submission state.
+// export const getEligibleSubmissionLearners = async (params = {}) => {
+//   const res = await api.get("/submissions/admin/eligible-learners", { params });
+//   return res.data.data;
+// };
 
+// // formData: assignmentId, studentId, answers (JSON string), file (PDF),
+// //           isLate ("true"/"false"), note
+// export const adminCreateSubmission = async (formData) => {
+//   const res = await api.post("/submissions/admin", formData, {
+//     headers: { "Content-Type": "multipart/form-data" },
+//   });
+//   return res.data.data;
+// };
 
+// // formData: answers (JSON string), file (PDF → replaces current file),
+// //           isLate, note, resetGrading ("true" | "false")
+// export const adminUpdateSubmission = async (submissionId, formData) => {
+//   const res = await api.patch(`/submissions/admin/${submissionId}`, formData, {
+//     headers: { "Content-Type": "multipart/form-data" },
+//   });
+//   return res.data.data;
+// };
+
+// export const adminDeleteSubmission = async (submissionId, { reason = "" } = {}) => {
+//   const res = await api.delete(`/submissions/admin/${submissionId}`, {
+//     data: { confirm: true, reason },
+//   });
+//   return res.data.data;
+// };
 
 
 
@@ -194,6 +222,9 @@ export const getSubmissionById = async (id) => {
 export const gradeSubmission = async (id, payload) => {
   const body = {
     totalScore: payload.totalScore,
+    reason: payload.reason,
+    reviewConfirmed: payload.reviewConfirmed,
+    variantQuestionGrades: payload.variantQuestionGrades,
     feedback: payload.feedback || "",
     questionGrades: payload.questionGrades || [],
     reviewAnnotations: payload.reviewAnnotations || [],
@@ -221,13 +252,13 @@ export const saveAnnotations = async (submissionId, annotations) => {
 
 // ─── MODULE 5 — AI Grading ─────────────────────────────────────
 
-export const aiGradeText = async (submissionId) => {
-  const res = await api.post(`/submissions/${submissionId}/ai-grade-text`);
+export const aiGradeText = async (submissionId, reason) => {
+  const res = await api.post(`/submissions/${submissionId}/ai-grade-text`, { reason });
   return res.data.data;
 };
 
-export const aiReviewProject = async (submissionId) => {
-  const res = await api.post(`/submissions/${submissionId}/ai-review-project`);
+export const aiReviewProject = async (submissionId, reason) => {
+  const res = await api.post(`/submissions/${submissionId}/ai-review-project`, { reason });
   return res.data.data;
 };
 

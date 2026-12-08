@@ -1,5 +1,4 @@
 
-
 // import asyncHandler from "../utils/asyncHandler.js";
 // import apiResponse from "../utils/apiResponse.js";
 // import {
@@ -22,12 +21,44 @@
 //     }
 //   }
 
+//   const {
+//     assessmentType,
+//     moduleId,
+//     instructions,
+//     passingMarks,
+//     maxAttempts,
+//     allowResubmission,
+//     maxResubmissions,
+//     requireAdminApproval,
+//     showCorrectAnswers,
+//     gradingPrompt,
+//     answerKey,
+//     useAnswerKeyForGrading,
+//     aiGradingEnabled,
+//     status,
+//   } = req.body;
+
 //   const assignment = await createAssignmentService({
 //     ...req.body,
 //     questions: questions || [],
 //     createdBy: req.user._id,
 //     fileBuffer: req.file?.buffer,
 //     fileOriginalName: req.file?.originalname,
+//     fileMimeType: req.file?.mimetype,
+//     assessmentType,
+//     moduleId,
+//     instructions,
+//     passingMarks,
+//     maxAttempts,
+//     allowResubmission,
+//     maxResubmissions,
+//     requireAdminApproval,
+//     showCorrectAnswers,
+//     gradingPrompt,
+//     answerKey,
+//     useAnswerKeyForGrading,
+//     aiGradingEnabled,
+//     status,
 //   });
 
 //   return apiResponse(res, 201, "Assignment created", assignment);
@@ -40,6 +71,7 @@
 //     courseId: req.query.courseId,
 //     page: req.query.page,
 //     limit: req.query.limit,
+//     assessmentType: req.query.assessmentType,
 //   });
 
 //   return apiResponse(res, 200, "Assignments fetched", result);
@@ -62,6 +94,23 @@
 //     }
 //   }
 
+//   const {
+//     assessmentType,
+//     moduleId,
+//     instructions,
+//     passingMarks,
+//     maxAttempts,
+//     allowResubmission,
+//     maxResubmissions,
+//     requireAdminApproval,
+//     showCorrectAnswers,
+//     gradingPrompt,
+//     answerKey,
+//     useAnswerKeyForGrading,
+//     aiGradingEnabled,
+//     status,
+//   } = req.body;
+
 //   const assignment = await updateAssignmentService(
 //     req.params.id,
 //     {
@@ -69,6 +118,21 @@
 //       questions,
 //       fileBuffer: req.file?.buffer,
 //       fileOriginalName: req.file?.originalname,
+//       fileMimeType: req.file?.mimetype,
+//       assessmentType,
+//       moduleId,
+//       instructions,
+//       passingMarks,
+//       maxAttempts,
+//       allowResubmission,
+//       maxResubmissions,
+//       requireAdminApproval,
+//       showCorrectAnswers,
+//       gradingPrompt,
+//       answerKey,
+//       useAnswerKeyForGrading,
+//       aiGradingEnabled,
+//       status,
 //     },
 //     req.user
 //   );
@@ -92,6 +156,9 @@
 //     assignment
 //   );
 // });
+
+
+
 
 
 
@@ -143,6 +210,7 @@ export const createAssignment = asyncHandler(async (req, res) => {
     createdBy: req.user._id,
     fileBuffer: req.file?.buffer,
     fileOriginalName: req.file?.originalname,
+    fileMimeType: req.file?.mimetype,
     assessmentType,
     moduleId,
     instructions,
@@ -152,8 +220,8 @@ export const createAssignment = asyncHandler(async (req, res) => {
     maxResubmissions,
     requireAdminApproval,
     showCorrectAnswers,
-    gradingPrompt,
-    answerKey,
+    gradingPrompt: ["admin", "super_admin"].includes(req.user.role) ? gradingPrompt : undefined,
+    answerKey: ["admin", "super_admin"].includes(req.user.role) ? answerKey : undefined,
     useAnswerKeyForGrading,
     aiGradingEnabled,
     status,
@@ -216,6 +284,7 @@ export const updateAssignment = asyncHandler(async (req, res) => {
       questions,
       fileBuffer: req.file?.buffer,
       fileOriginalName: req.file?.originalname,
+      fileMimeType: req.file?.mimetype,
       assessmentType,
       moduleId,
       instructions,

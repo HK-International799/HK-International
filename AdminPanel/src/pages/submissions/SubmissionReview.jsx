@@ -91,9 +91,18 @@
 
 //   // Document annotator modal
 //   const [annotatorOpen, setAnnotatorOpen] = useState(false);
-//   const [docAnnotations, setDocAnnotations] = useState([]);
+//   const [docAnnotations, setDocAnnotationsState] = useState([]);
 //   const annotationsAtModalOpenRef = useRef([]);
 //   const [autoSavingAnnotations, setAutoSavingAnnotations] = useState(false);
+//   // FIX: mirror of docAnnotations updated synchronously. The modal commits an
+//   // open text/mark editor via onChange *immediately* before calling onClose,
+//   // so handleAnnotatorClose must read the latest list, not its stale closure.
+//   const docAnnotationsRef = useRef([]);
+//   const setDocAnnotations = useCallback((next) => {
+//     docAnnotationsRef.current = next;
+//     setDocAnnotationsState(next);
+//   }, []);
+//   const [docMarksMsg, setDocMarksMsg] = useState("");
 
 //   // ✅ Module 5/6 — AI grading + approval workflow state
 //   const [aiLoading, setAiLoading] = useState(false);
@@ -105,13 +114,18 @@
 //   const feedbackRef = useAutoExpand(feedback);
 
 //   // Auto-calculate total from per-question grades
+//   // FIX: only when the submission actually has text answers. For file-based
+//   // submissions questionGrades is always {}, and this effect used to overwrite
+//   // a manually entered (or loaded) score with "0".
+//   const hasTextAnswers = (submission?.answers?.length || 0) > 0;
 //   useEffect(() => {
+//     if (!hasTextAnswers) return;
 //     const total = Object.values(questionGrades).reduce(
 //       (sum, g) => sum + (g.marks || 0),
 //       0,
 //     );
 //     setTotalScore(String(total));
-//   }, [questionGrades]);
+//   }, [questionGrades, hasTextAnswers]);
 
 //   useEffect(() => {
 //     loadSubmission();
@@ -179,7 +193,7 @@
 //   // Auto-save annotations when modal closes if they changed
 //   const handleAnnotatorClose = useCallback(async () => {
 //     const prev = annotationsAtModalOpenRef.current || [];
-//     const curr = docAnnotations || [];
+//     const curr = docAnnotationsRef.current || [];
 //     const changed = JSON.stringify(prev) !== JSON.stringify(curr);
 
 //     // Close the modal optimistically — the save runs in the background and
@@ -199,6 +213,12 @@
 //         await loadSubmission();
 //       } catch (err) {
 //         console.error("Auto-save annotations failed:", err);
+//         // FIX: surface server validation errors (e.g. a mark above total
+//         // marks) instead of failing silently.
+//         setError(
+//           err.response?.data?.message ||
+//             "Auto-saving annotations failed. Open the document and click Save Annotations to retry.",
+//         );
 //         // Keep the in-memory annotations so the user can retry; do NOT roll
 //         // back to annotationsAtModalOpenRef — that would silently destroy
 //         // their work.
@@ -206,12 +226,12 @@
 //         setAutoSavingAnnotations(false);
 //       }
 //     }
-//   }, [docAnnotations, submission?._id, loadSubmission]);
+//   }, [submission?._id, loadSubmission]);
 
 //   const handleAnnotatorOpen = useCallback(() => {
-//     annotationsAtModalOpenRef.current = [...(docAnnotations || [])];
+//     annotationsAtModalOpenRef.current = [...(docAnnotationsRef.current || [])];
 //     setAnnotatorOpen(true);
-//   }, [docAnnotations]);
+//   }, []);
 
 //   const handleGrade = async () => {
 //     if (totalScore === "" || totalScore === null) {
@@ -392,6 +412,34 @@
 //       ? Math.min(100, (Number(totalScore) / maxMarks) * 100)
 //       : 0;
 
+//   // FIX: text / mark annotation summary for the tile, stats and the
+//   // "Use as total score" helper.
+//   const docMarkAnns = docAnnotations.filter(
+//     (a) =>
+//       a.type === "mark" &&
+//       a.marks !== null &&
+//       a.marks !== undefined &&
+//       Number.isFinite(Number(a.marks)),
+//   );
+//   const docTextCount = docAnnotations.filter(
+//     (a) => a.type === "text" && String(a.text || "").trim(),
+//   ).length;
+//   const docMarksSum = docMarkAnns.reduce((s, a) => s + Number(a.marks), 0);
+//   const fmtNum = (n) => String(Math.round(n * 100) / 100);
+
+//   // Marks on the document never auto-write the total (Decision 2); this
+//   // button does, rounded to 0.5 and capped at maxMarks.
+//   const handleUseDocMarks = () => {
+//     let v = Math.round(docMarksSum * 2) / 2;
+//     let msg = `Total score set to ${fmtNum(v)} from the marks on the document.`;
+//     if (maxMarks > 0 && v > maxMarks) {
+//       msg = `Marks on the document add up to ${fmtNum(v)}, which exceeds the total marks — capped at ${maxMarks}.`;
+//       v = maxMarks;
+//     }
+//     setTotalScore(String(v));
+//     setDocMarksMsg(msg);
+//   };
+
 //   const gradeColor =
 //     percentage >= 70 ? "text-emerald-600" :
 //     percentage >= 40 ? "text-orange-500" :
@@ -520,6 +568,11 @@
 //                       {docAnnotations.length > 0 && (
 //                         <span className="ml-2 text-indigo-500 font-medium">
 //                           · {docAnnotations.length} annotation{docAnnotations.length !== 1 ? "s" : ""} saved
+//                           {(docTextCount > 0 || docMarkAnns.length > 0) && (
+//                             <span className="text-red-500">
+//                               {" "}({docTextCount} text, {docMarkAnns.length} mark{docMarkAnns.length !== 1 ? "s" : ""})
+//                             </span>
+//                           )}
 //                         </span>
 //                       )}
 //                     </p>
@@ -541,15 +594,19 @@
 //               </div>
 //             )}
 
-//             {/* Assignment reference file */}
-//             {assignment?.file?.url && (
+//             {/* Assignment reference file — the paper variant THIS learner
+//                 answered (submission.paperFile), falling back to the slot's
+//                 primary file for submissions made before multi-variant papers. */}
+//             {(submission?.paperFile?.url || assignment?.file?.url) && (
 //               <div className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm">
 //                 <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
 //                   <FileText size={15} className="text-gray-400" />
-//                   Assignment File (reference)
+//                   {submission?.paperFile?.url
+//                     ? "Learner's Paper (reference)"
+//                     : "Assignment File (reference)"}
 //                 </h3>
 //                 <a
-//                   href={assignment.file.url}
+//                   href={submission?.paperFile?.url || assignment.file.url}
 //                   target="_blank"
 //                   rel="noopener noreferrer"
 //                   className="flex items-center gap-3 px-4 py-3 bg-gray-50 hover:bg-gray-100 rounded-xl border border-gray-200 transition"
@@ -559,7 +616,9 @@
 //                   </div>
 //                   <div>
 //                     <p className="text-sm font-medium text-gray-700">
-//                       {assignment.file.originalName || "Assignment file"}
+//                       {submission?.paperFile?.url
+//                         ? submission.paperFile.originalName || "Paper"
+//                         : assignment.file.originalName || "Assignment file"}
 //                     </p>
 //                     <p className="text-xs text-gray-400">View assignment document</p>
 //                   </div>
@@ -709,7 +768,10 @@
 //                   min={0}
 //                   max={maxMarks || undefined}
 //                   value={totalScore}
-//                   onChange={(e) => setTotalScore(e.target.value)}
+//                   onChange={(e) => {
+//                     setTotalScore(e.target.value);
+//                     setDocMarksMsg("");
+//                   }}
 //                   className="w-full px-4 py-3 border border-gray-200 rounded-xl text-2xl font-bold focus:outline-none focus:ring-2 focus:ring-indigo-200 text-center"
 //                   placeholder="0"
 //                 />
@@ -729,6 +791,31 @@
 //                     <p className={`text-sm font-semibold mt-1.5 text-right ${gradeColor}`}>
 //                       {percentage.toFixed(1)}%
 //                     </p>
+//                   </div>
+//                 )}
+
+//                 {/* FIX: marks placed on the document → optional total */}
+//                 {docMarkAnns.length > 0 && (
+//                   <div className="mt-3 rounded-xl border border-red-100 bg-red-50/60 px-3 py-2.5">
+//                     <div className="flex items-center justify-between gap-2">
+//                       <span className="text-xs text-red-700">
+//                         Marks placed on document:{" "}
+//                         <span className="font-bold">{fmtNum(docMarksSum)}</span>
+//                         {maxMarks > 0 && (
+//                           <span className="text-red-400"> / {maxMarks}</span>
+//                         )}
+//                       </span>
+//                       <button
+//                         type="button"
+//                         onClick={handleUseDocMarks}
+//                         className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white border border-red-200 text-red-600 hover:bg-red-100 transition flex-shrink-0"
+//                       >
+//                         Use as total score
+//                       </button>
+//                     </div>
+//                     {docMarksMsg && (
+//                       <p className="text-[11px] text-red-500 mt-1.5">{docMarksMsg}</p>
+//                     )}
 //                   </div>
 //                 )}
 //               </div>
@@ -769,6 +856,11 @@
 //                           <Loader2 size={10} className="animate-spin text-indigo-500" />
 //                         )}
 //                         {docAnnotations.length}
+//                         {(docTextCount > 0 || docMarkAnns.length > 0) && (
+//                           <span className="text-gray-400 font-normal">
+//                             ({docTextCount} text · {docMarkAnns.length} marks)
+//                           </span>
+//                         )}
 //                       </span>
 //                     ),
 //                   },
@@ -1053,9 +1145,6 @@
 
 
 
-
-
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import AdminLayout from "../../components/layout/AdminLayout";
@@ -1128,7 +1217,14 @@ function useAutoExpand(value) {
   return ref;
 }
 
+import { useAdminAuth } from "../../contexts/AdminAuthContext";
+
 export default function SubmissionReview() {
+  const { user: adminUser } = useAdminAuth();
+  const isAdmin = ["admin", "super_admin"].includes(adminUser?.role);
+  const [variantGrades, setVariantGrades] = useState([]);
+  const [gradingReason, setGradingReason] = useState("");
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const { id } = useParams();
   const navigate = useNavigate();
 
@@ -1172,7 +1268,7 @@ export default function SubmissionReview() {
   // FIX: only when the submission actually has text answers. For file-based
   // submissions questionGrades is always {}, and this effect used to overwrite
   // a manually entered (or loaded) score with "0".
-  const hasTextAnswers = (submission?.answers?.length || 0) > 0;
+  const hasTextAnswers = (submission?.answers?.length || 0) > 0 && !submission?.variantId && !submission?.paperFile?.fileId;
   useEffect(() => {
     if (!hasTextAnswers) return;
     const total = Object.values(questionGrades).reduce(
@@ -1192,6 +1288,9 @@ export default function SubmissionReview() {
       // object) — we must NOT try to unwrap .data again.
       const sub = await getSubmissionById(id);
       setSubmission(sub);
+      const draftQuestions = sub.aiDraft?.variantQuestions || [];
+      setVariantGrades(sub.aiDraft?.generatedAt && !sub.aiDraft.accepted ? draftQuestions : sub.variantQuestionGrades?.length ? sub.variantQuestionGrades : draftQuestions);
+      setReviewConfirmed(false);
 
       // FIX: ALWAYS hydrate document annotations from the API response, not
       // only when status === "graded". A submission can have annotations saved
@@ -1205,8 +1304,9 @@ export default function SubmissionReview() {
       setDocAnnotations(sub.annotations || sub.documentAnnotations || []);
 
       if (["graded", "ai_reviewed", "approved"].includes(sub.status)) {
-        setTotalScore(sub.totalScore != null ? String(sub.totalScore) : "");
-        setFeedback(sub.feedback || "");
+        const unaccepted = sub.aiDraft?.snapshot && !sub.aiDraft.accepted;
+        setTotalScore(unaccepted ? String(sub.aiDraft.score) : sub.totalScore != null ? String(sub.totalScore) : "");
+        setFeedback(unaccepted ? sub.aiDraft.overallFeedback || "" : sub.feedback || "");
 
         const ann = {};
         (sub.reviewAnnotations || []).forEach((a) => {
@@ -1289,6 +1389,7 @@ export default function SubmissionReview() {
   }, []);
 
   const handleGrade = async () => {
+    if ((submission?.variantId || submission?.paperFile?.fileId) && (!gradingReason.trim() || !reviewConfirmed)) return setError("Enter a reason and confirm review of the feedback before publishing.");
     if (totalScore === "" || totalScore === null) {
       return setError("Please enter a total score");
     }
@@ -1307,6 +1408,9 @@ export default function SubmissionReview() {
 
       await gradeSubmission(id, {
         totalScore: Number(totalScore),
+        reason: gradingReason,
+        reviewConfirmed,
+        variantQuestionGrades: variantGrades.length ? variantGrades : undefined,
         feedback,
         questionGrades: qGrades,
         reviewAnnotations,
@@ -1335,7 +1439,7 @@ export default function SubmissionReview() {
     setAiError("");
     setAiLoading(true);
     try {
-      await aiGradeText(id);
+      await aiGradeText(id, gradingReason.trim() || "Initial AI grading");
       await loadSubmission();
     } catch (err) {
       setAiError(err.response?.data?.message || "AI grading failed");
@@ -1348,7 +1452,7 @@ export default function SubmissionReview() {
     setAiError("");
     setAiLoading(true);
     try {
-      await aiReviewProject(id);
+      await aiReviewProject(id, gradingReason.trim() || "AI grading / re-grading");
       await loadSubmission();
     } catch (err) {
       setAiError(err.response?.data?.message || "AI review failed");
@@ -1359,10 +1463,11 @@ export default function SubmissionReview() {
 
   // "Accept Draft" — use the AI's numbers exactly as generated.
   const handleAcceptAiDraft = async () => {
+    if (submission?.aiDraft?.snapshot && (!gradingReason.trim() || !reviewConfirmed)) return setAiError("Enter a reason and confirm human review first.");
     setAiError("");
     setAiLoading(true);
     try {
-      await acceptAiDraft(id, {});
+      await acceptAiDraft(id, { reason: gradingReason, reviewConfirmed });
       await loadSubmission();
       setSuccess(true);
       setTimeout(() => setSuccess(false), 4000);
@@ -1378,6 +1483,7 @@ export default function SubmissionReview() {
   // through the accept-ai-draft endpoint so it's recorded as an
   // AI-assisted grade rather than a from-scratch manual grade.
   const handleAcceptAiDraftWithEdits = async () => {
+    if (submission?.aiDraft?.snapshot && (!gradingReason.trim() || !reviewConfirmed)) return setAiError("Enter a reason and confirm human review first.");
     setAiError("");
     setAiLoading(true);
     try {
@@ -1388,6 +1494,9 @@ export default function SubmissionReview() {
       }));
       await acceptAiDraft(id, {
         totalScore: totalScore !== "" ? Number(totalScore) : undefined,
+        reason: gradingReason,
+        reviewConfirmed,
+        variantQuestionGrades: variantGrades.length ? variantGrades : undefined,
         feedback,
         questionGrades: qGrades,
       });
@@ -1461,7 +1570,8 @@ export default function SubmissionReview() {
     answers = [],
     submissionFile,
   } = submission;
-  const maxMarks = Number(assignment?.totalMarks || 0);
+  const maxMarks = Number((submission.aiDraft?.generatedAt && !submission.aiDraft.accepted ? submission.aiDraft.snapshot?.totalMarks : null) ?? submission.variantTotalMarks ?? assignment?.totalMarks ?? 0);
+  const hasVariant = !!(submission.variantId || submission.paperFile?.fileId);
   const percentage =
     maxMarks > 0 && totalScore !== ""
       ? Math.min(100, (Number(totalScore) / maxMarks) * 100)
@@ -1649,15 +1759,19 @@ export default function SubmissionReview() {
               </div>
             )}
 
-            {/* Assignment reference file */}
-            {assignment?.file?.url && (
+            {/* Assignment reference file — the paper variant THIS learner
+                answered (submission.paperFile), falling back to the slot's
+                primary file for submissions made before multi-variant papers. */}
+            {(submission?.paperFile?.url || assignment?.file?.url) && (
               <div className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm">
                 <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
                   <FileText size={15} className="text-gray-400" />
-                  Assignment File (reference)
+                  {submission?.paperFile?.url
+                    ? "Learner's Paper (reference)"
+                    : "Assignment File (reference)"}
                 </h3>
                 <a
-                  href={assignment.file.url}
+                  href={submission?.paperFile?.url || assignment.file.url}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-3 px-4 py-3 bg-gray-50 hover:bg-gray-100 rounded-xl border border-gray-200 transition"
@@ -1667,7 +1781,9 @@ export default function SubmissionReview() {
                   </div>
                   <div>
                     <p className="text-sm font-medium text-gray-700">
-                      {assignment.file.originalName || "Assignment file"}
+                      {submission?.paperFile?.url
+                        ? submission.paperFile.originalName || "Paper"
+                        : assignment.file.originalName || "Assignment file"}
                     </p>
                     <p className="text-xs text-gray-400">View assignment document</p>
                   </div>
@@ -1952,7 +2068,7 @@ export default function SubmissionReview() {
               )}
 
               {/* ✅ Module 5 — AI Grading Engine panel */}
-              {assignment?.aiGradingEnabled && (
+              {isAdmin && (assignment?.aiGradingEnabled || hasVariant) && (
                 <div className="mt-5 pt-5 border-t border-gray-100">
                   <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3 flex items-center gap-1.5">
                     <Sparkles size={13} className="text-indigo-500" /> AI Grading
@@ -1964,13 +2080,15 @@ export default function SubmissionReview() {
                     </div>
                   )}
 
-                  {!submission.aiDraft?.generatedAt && (
+                  {submission.gradingState && submission.gradingState !== "idle" && <p className="text-xs mb-2 text-gray-600">Grading status: {submission.gradingState.replaceAll("_", " ")}{submission.gradingError ? ` — ${submission.gradingError}` : ""}</p>}
+                  {hasVariant && <div className="space-y-2 mb-3 text-xs"><p>Original paper: {submission.paperFile?.originalName || submission.variantId}</p>{submission.aiDraft?.snapshot && <p>Revision: {submission.aiDraft.snapshot.answerKeyVersionId} · Confidence: {Math.round((submission.aiDraft.confidence || 0) * 100)}%</p>}{submission.needsHumanReview && <p className="font-semibold text-amber-700">Human review required</p>}{submission.gradingSnapshot?.historical && <p className="text-amber-700">Historical grading material was not verified during migration.</p>}<label className="block">Reason for grading / override<input className="w-full border rounded-lg px-2 py-1" value={gradingReason} onChange={e => setGradingReason(e.target.value)} /></label><label className="flex items-center gap-2"><input type="checkbox" checked={reviewConfirmed} onChange={e => setReviewConfirmed(e.target.checked)} />I reviewed the marks and feedback and removed any confidential marking material before publication.</label></div>}
+                  {(!submission.aiDraft?.generatedAt || hasVariant) && (
                     <Button
                       variant="secondary"
                       className="w-full justify-center"
                       disabled={aiLoading}
                       onClick={
-                        assignment?.assessmentType === "project_submission"
+                        hasVariant || assignment?.assessmentType === "project_submission"
                           ? handleAiReviewProject
                           : handleAiGradeText
                       }
@@ -1981,7 +2099,7 @@ export default function SubmissionReview() {
                         </>
                       ) : (
                         <>
-                          <Sparkles size={15} /> Generate AI Draft
+                          <Sparkles size={15} /> {submission.aiDraft?.generatedAt ? "Re-run AI grading" : "Generate AI Draft"}
                         </>
                       )}
                     </Button>
@@ -2007,20 +2125,21 @@ export default function SubmissionReview() {
                           {submission.aiDraft.overallFeedback}
                         </p>
                       )}
+                      {hasVariant && variantGrades.map((q, index) => <div key={q.id} className="space-y-1 text-xs border-t border-indigo-100 pt-2"><label className="flex items-center gap-2">{q.id} <input type="number" min="0" max={q.maxScore} step="any" className="w-20 rounded border px-2 py-1" value={q.score} onChange={e => { const next = variantGrades.map((v, i) => i === index ? { ...v, score: Number(e.target.value) } : v); setVariantGrades(next); setTotalScore(String(next.reduce((sum,v) => sum + v.score,0))); }} /> / {q.maxScore}</label><textarea className="w-full border rounded px-2 py-1" value={q.feedback || ""} onChange={e => setVariantGrades(prev => prev.map((v,i) => i === index ? { ...v, feedback: e.target.value } : v))}/></div>)}
                       {submission.aiDraft.accepted ? (
                         <p className="text-xs font-medium text-emerald-600 flex items-center gap-1">
                           <CheckCircle2 size={12} /> Draft accepted
                         </p>
                       ) : (
                         <div className="flex gap-2 pt-1">
-                          <Button
+                          {!hasVariant && <Button
                             size="sm"
                             className="flex-1 justify-center"
                             disabled={aiLoading}
                             onClick={handleAcceptAiDraft}
                           >
                             Accept Draft
-                          </Button>
+                          </Button>}
                           <Button
                             size="sm"
                             variant="secondary"
@@ -2028,7 +2147,7 @@ export default function SubmissionReview() {
                             disabled={aiLoading}
                             onClick={handleAcceptAiDraftWithEdits}
                           >
-                            Accept &amp; Edit
+                            {hasVariant ? "Publish reviewed draft" : "Accept & Edit"}
                           </Button>
                         </div>
                       )}

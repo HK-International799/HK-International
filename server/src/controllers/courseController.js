@@ -1,6 +1,14 @@
+
+
+
 // import Course from "../models/Course.js";
 // import Section from "../models/Section.js";
 // import User from "../models/User.js";
+// import Chapter from "../models/Chapter.js";
+// import ChapterProgress from "../models/ChapterProgress.js";
+// import asyncHandler from "../utils/asyncHandler.js";
+// import ApiError from "../utils/ApiError.js";
+// import apiResponse from "../utils/apiResponse.js";
 // import mongoose from "mongoose";
 
 // /**
@@ -431,6 +439,214 @@
 //   }
 // };
 
+// // ─────────────────────────────────────────────────────────────────────────────
+// // NEW: Admin — Enrollments & Progress
+// // ─────────────────────────────────────────────────────────────────────────────
+
+// /**
+//  * GET /api/courses/:id/enrollments-progress
+//  * Admin: Returns all enrolled students with their chapter progress.
+//  *
+//  * Response shape:
+//  * {
+//  *   course: { _id, title, status },
+//  *   totalChapters: Number,
+//  *   totalEnrolled: Number,
+//  *   averageProgress: Number,          // 0-100
+//  *   students: [
+//  *     {
+//  *       _id, name, email, avatar,
+//  *       enrolledAt,                   // from User.createdAt (approximation — no separate enrollment date stored)
+//  *       completedCount, remainingCount, progressPercent,
+//  *       quizCompletedCount, status,   // "not_started" | "in_progress" | "completed"
+//  *       chapters: [
+//  *         {
+//  *           _id, title, order, hasQuiz,
+//  *           completed: Boolean,
+//  *           score: Number|null,
+//  *           totalMarks: Number|null,
+//  *           percentage: Number|null,
+//  *           grade: String|null,
+//  *           completedAt: Date|null,   // chapterProgress.updatedAt used as proxy
+//  *         }
+//  *       ]
+//  *     }
+//  *   ]
+//  * }
+//  */
+// export const getCourseEnrollmentsProgress = asyncHandler(async (req, res) => {
+//   const { id } = req.params;
+
+//   if (!mongoose.Types.ObjectId.isValid(id)) {
+//     throw new ApiError(400, "Invalid course ID");
+//   }
+
+//   // 1. Fetch course with enrolled students (name + email only)
+//   const course = await Course.findById(id)
+//     .populate("enrolledStudents", "name email avatar createdAt")
+//     .select("title status enrolledStudents");
+
+//   if (!course) throw new ApiError(404, "Course not found");
+
+//   // 2. Fetch all chapters for this course (sorted)
+//   const chapters = await Chapter.find({ courseId: id })
+//     .select("title order quizId")
+//     .sort({ order: 1 });
+
+//   const totalChapters = chapters.length;
+//   const chaptersWithQuiz = chapters.filter((c) => c.quizId).length;
+
+//   // 3. Fetch ALL ChapterProgress docs for this course in one query (avoid N+1)
+//   const allProgress = await ChapterProgress.find({ courseId: id });
+
+//   // Build a lookup: studentId → progressDoc
+//   const progressMap = {};
+//   allProgress.forEach((p) => {
+//     progressMap[p.studentId.toString()] = p;
+//   });
+
+//   // 4. Build per-student progress
+//   const students = (course.enrolledStudents || []).map((student) => {
+//     const sid = student._id.toString();
+//     const prog = progressMap[sid] || null;
+
+//     const completedSet = new Set(
+//       (prog?.completedChapters || []).map((c) => c.toString())
+//     );
+
+//     // Build per-chapter detail
+//     const chapterDetails = chapters.map((ch) => {
+//       const chId = ch._id.toString();
+//       const completed = completedSet.has(chId);
+//       const result = prog?.chapterResults?.get(chId) || null;
+
+//       return {
+//         _id: ch._id,
+//         title: ch.title,
+//         order: ch.order,
+//         hasQuiz: !!ch.quizId,
+//         completed,
+//         score: result?.score ?? null,
+//         totalMarks: result?.totalMarks ?? null,
+//         percentage: result?.percentage ?? null,
+//         grade: result?.grade ?? null,
+//         completedAt: completed && prog?.updatedAt ? prog.updatedAt : null,
+//       };
+//     });
+
+//     const completedCount = completedSet.size;
+//     const remainingCount = Math.max(0, chaptersWithQuiz - completedCount);
+
+//     // Progress % based on chapters-with-quiz (those are the gatekeepable ones)
+//     const progressPercent =
+//       chaptersWithQuiz > 0
+//         ? Math.round((completedCount / chaptersWithQuiz) * 100)
+//         : totalChapters > 0
+//           ? 0
+//           : 100;
+
+//     const quizCompletedCount = chapterDetails.filter(
+//       (c) => c.completed && c.score !== null
+//     ).length;
+
+//     let status = "not_started";
+//     if (completedCount > 0 && progressPercent >= 100) status = "completed";
+//     else if (completedCount > 0) status = "in_progress";
+
+//     return {
+//       _id: student._id,
+//       name: student.name,
+//       email: student.email,
+//       avatar: student.avatar || "",
+//       enrolledAt: student.createdAt,
+//       completedCount,
+//       remainingCount,
+//       progressPercent,
+//       quizCompletedCount,
+//       status,
+//       chapters: chapterDetails,
+//     };
+//   });
+
+//   // 5. Course-level analytics
+//   const totalEnrolled = students.length;
+//   const averageProgress =
+//     totalEnrolled > 0
+//       ? Math.round(
+//           students.reduce((sum, s) => sum + s.progressPercent, 0) /
+//             totalEnrolled
+//         )
+//       : 0;
+
+//   return apiResponse(res, 200, "Enrollments fetched successfully", {
+//     course: { _id: course._id, title: course.title, status: course.status },
+//     totalChapters,
+//     chaptersWithQuiz,
+//     totalEnrolled,
+//     averageProgress,
+//     students,
+//   });
+// });
+
+// /**
+//  * DELETE /api/courses/:id/enrollment/:studentId
+//  * Admin: Revoke a student's enrollment from a course.
+//  *
+//  * - Removes course from User.enrolledCourses
+//  * - Removes student from Course.enrolledStudents
+//  * - Does NOT delete QuizAttempts or ChapterProgress (preserves data integrity)
+//  */
+// export const revokeEnrollment = asyncHandler(async (req, res) => {
+//   const { id, studentId } = req.params;
+
+//   if (
+//     !mongoose.Types.ObjectId.isValid(id) ||
+//     !mongoose.Types.ObjectId.isValid(studentId)
+//   ) {
+//     throw new ApiError(400, "Invalid ID");
+//   }
+
+//   const session = await mongoose.startSession();
+//   session.startTransaction();
+
+//   try {
+//     const [course, student] = await Promise.all([
+//       Course.findById(id).session(session),
+//       User.findById(studentId).session(session),
+//     ]);
+
+//     if (!course) throw new ApiError(404, "Course not found");
+//     if (!student) throw new ApiError(404, "Student not found");
+
+//     const isEnrolled = course.enrolledStudents.some(
+//       (s) => s.toString() === studentId
+//     );
+//     if (!isEnrolled) {
+//       throw new ApiError(400, "Student is not enrolled in this course");
+//     }
+
+//     await Course.findByIdAndUpdate(
+//       id,
+//       { $pull: { enrolledStudents: student._id } },
+//       { session }
+//     );
+
+//     await User.findByIdAndUpdate(
+//       studentId,
+//       { $pull: { enrolledCourses: course._id } },
+//       { session }
+//     );
+
+//     await session.commitTransaction();
+//     session.endSession();
+
+//     return apiResponse(res, 200, "Enrollment revoked successfully");
+//   } catch (err) {
+//     await session.abortTransaction();
+//     session.endSession();
+//     throw err;
+//   }
+// });
 
 
 
@@ -446,6 +662,10 @@ import asyncHandler from "../utils/asyncHandler.js";
 import ApiError from "../utils/ApiError.js";
 import apiResponse from "../utils/apiResponse.js";
 import mongoose from "mongoose";
+import {
+  assignRandomPapersToEnrollment,
+  cleanupPaperAssignmentsForCourse,
+} from "../services/paperAssignmentService.js";
 
 /**
  * 🔹 Utility: Validate ObjectId
@@ -668,6 +888,9 @@ export const deleteCourse = async (req, res) => {
       return res.status(404).json({ message: "Course not found" });
     }
 
+    // ✅ No orphaned learner ↔ paper assignments for a deleted course.
+    await cleanupPaperAssignmentsForCourse(course._id);
+
     res.status(200).json({ message: "Course deleted successfully" });
   } catch (err) {
     res
@@ -861,6 +1084,14 @@ export const enrollStudent = async (req, res) => {
     await session.commitTransaction();
     session.endSession();
 
+    // ✅ Random paper variants — after the commit, so a rolled-back
+    // enrollment never leaves assignments behind (idempotent, never throws).
+    await assignRandomPapersToEnrollment({
+      studentId: student._id,
+      courseId: course._id,
+      actorUser: req.user,
+    });
+
     res.status(200).json({
       message: "Student enrolled successfully",
     });
@@ -1031,6 +1262,10 @@ export const getCourseEnrollmentsProgress = asyncHandler(async (req, res) => {
  * - Removes course from User.enrolledCourses
  * - Removes student from Course.enrolledStudents
  * - Does NOT delete QuizAttempts or ChapterProgress (preserves data integrity)
+ * - Does NOT delete the learner's PaperAssignment records: if the learner is
+ *   re-enrolled later they get the SAME paper variants back (assignment is
+ *   idempotent), which keeps any earlier submission consistent. An admin can
+ *   re-randomize from the AdminPanel if a fresh paper is wanted.
  */
 export const revokeEnrollment = asyncHandler(async (req, res) => {
   const { id, studentId } = req.params;

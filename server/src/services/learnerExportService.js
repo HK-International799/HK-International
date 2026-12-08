@@ -1,4 +1,6 @@
 
+
+
 // /**
 //  * learnerExportService
 //  *
@@ -559,10 +561,16 @@
 //           if (rc?.course) ids.add(String(rc.course));
 //         }
 //       }
-//       return [...ids]
+//       const titles = [...ids]
 //         .map((id) => ctx.data.courses.get(id))
-//         .filter(Boolean)
-//         .join("; ");
+//         .filter(Boolean);
+//       // OTHERS: course typed by the learner, not in the catalogue.
+//       for (const r of regs) {
+//         if (r.isOtherCourse && r.otherCourseName) {
+//           titles.push(`OTHERS — ${r.otherCourseName}`);
+//         }
+//       }
+//       return [...new Set(titles)].join("; ");
 //     },
 //   },
 //   {
@@ -1037,7 +1045,9 @@
 
 //   async registrations(users) {
 //     const regs = await Registration.find({ student: { $in: toIds(users) } })
-//       .select("student course requestedCourses status paymentStatus createdAt")
+//       .select(
+//         "student course requestedCourses status paymentStatus createdAt isOtherCourse otherCourseName",
+//       )
 //       .sort({ createdAt: -1 })
 //       .lean();
 //     const out = new Map();
@@ -2201,7 +2211,7 @@ const LOADERS = {
       studentId: { $in: toIds(users) },
       status: { $ne: "not_submitted" },
     })
-      .select("studentId assignmentId totalScore")
+      .select("studentId assignmentId totalScore variantTotalMarks")
       .lean();
     const assignmentIds = [...new Set(subs.map((s) => String(s.assignmentId)))];
     const assignments = assignmentIds.length
@@ -2218,7 +2228,7 @@ const LOADERS = {
       const entry = out.get(k);
       entry.count += 1;
       const a = aById.get(String(s.assignmentId));
-      const total = Number(a?.totalMarks);
+      const total = Number(s.variantTotalMarks ?? a?.totalMarks);
       const score = Number(s.totalScore);
       if (s.totalScore != null && Number.isFinite(score) && total > 0) {
         entry.items.push({
@@ -2265,7 +2275,7 @@ const LOADERS = {
         status: { $ne: "not_submitted" },
         totalScore: { $ne: null },
       })
-        .select("studentId assignmentId totalScore")
+        .select("studentId assignmentId totalScore variantTotalMarks")
         .sort({ _id: 1 }) // oldest → newest, so a resubmission overwrites
         .lean();
       for (const s of subs) {

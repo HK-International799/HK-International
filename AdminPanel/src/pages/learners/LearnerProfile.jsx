@@ -1,3 +1,5 @@
+
+
 // import { useEffect, useState } from "react";
 // import { useParams, useNavigate } from "react-router-dom";
 // import AdminLayout from "../../components/layout/AdminLayout";
@@ -9,6 +11,7 @@
 //   rejectRequestedCourse,
 // } from "../../services/learnerProfileService";
 // import { getLearnerDispatchHistory } from "../../services/dispatchService";
+// import { getRegistrationCourseLabel } from "../../utils/registrationCourse";
 // import {
 //   ArrowLeft,
 //   User,
@@ -346,7 +349,20 @@
 //             >
 //               <div className="flex items-center justify-between">
 //                 <div>
-//                   <p className="font-medium text-gray-800">{r.course?.title}</p>
+//                   <p className="font-medium text-gray-800 flex items-center gap-2 flex-wrap">
+//                     {r.isOtherCourse && !r.course?.title && (
+//                       <Badge variant="accent">OTHERS</Badge>
+//                     )}
+//                     {getRegistrationCourseLabel(r, { withOthersPrefix: false })}
+//                   </p>
+//                   {r.isOtherCourse && (
+//                     <p className="text-xs text-indigo-600">
+//                       {r.course?.title
+//                         ? `Originally requested (OTHERS): ${r.otherCourseName}`
+//                         : "Course outside the catalogue"}
+//                       {r.otherCourseDetails ? ` — ${r.otherCourseDetails}` : ""}
+//                     </p>
+//                   )}
 //                   <p className="text-xs text-gray-400">
 //                     {r.batch?.name ? `Batch: ${r.batch.name} · ` : ""}Submitted{" "}
 //                     {fmtDate(r.createdAt)}
@@ -448,8 +464,32 @@
 // }
 
 // function CoursesTab({ courses, registrations }) {
+//   // OTHERS registrations not (yet) linked to a catalogue course.
+//   const otherCourseRegs = (registrations || []).filter(
+//     (r) => r.isOtherCourse && !r.course?._id,
+//   );
 //   return (
 //     <Card>
+//       {otherCourseRegs.length > 0 && (
+//         <div className="mb-5 rounded-xl border border-orange-100 bg-orange-50/50 p-4">
+//           <p className="text-sm font-semibold text-gray-700 mb-2">
+//             Requested courses outside the catalogue (OTHERS)
+//           </p>
+//           <ul className="space-y-1.5">
+//             {otherCourseRegs.map((r) => (
+//               <li key={r._id} className="text-sm text-gray-700">
+//                 <span className="font-medium">{r.otherCourseName}</span>
+//                 <span className="text-xs text-gray-500"> · {r.status}</span>
+//                 {r.otherCourseDetails && (
+//                   <p className="text-xs text-gray-500 whitespace-pre-line">
+//                     {r.otherCourseDetails}
+//                   </p>
+//                 )}
+//               </li>
+//             ))}
+//           </ul>
+//         </div>
+//       )}
 //       <h3 className="font-semibold text-gray-700 mb-4">Enrolled Courses</h3>
 //       {!courses?.length ? (
 //         <EmptyState title="No enrolled courses yet" />
@@ -947,6 +987,9 @@
 
 
 
+
+
+
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/layout/AdminLayout";
@@ -959,6 +1002,7 @@ import {
 } from "../../services/learnerProfileService";
 import { getLearnerDispatchHistory } from "../../services/dispatchService";
 import { getRegistrationCourseLabel } from "../../utils/registrationCourse";
+import LearnerPaperAssignments from "../../components/papers/LearnerPaperAssignments";
 import {
   ArrowLeft,
   User,
@@ -974,6 +1018,7 @@ import {
   PackageOpen,
   Download,
   Loader2,
+  Files,
 } from "lucide-react";
 
 const fmt = (n, cur = "GBP") =>
@@ -991,6 +1036,7 @@ const TABS = [
   { key: "courses", label: "Courses", icon: BookOpen },
   { key: "payments", label: "Payments", icon: Wallet },
   { key: "assignments", label: "Assignments", icon: ClipboardList },
+  { key: "papers", label: "Assigned Papers", icon: Files },
   { key: "exams", label: "Exams", icon: FileQuestion },
   { key: "scenarioExams", label: "Scenario Exams", icon: Brain },
   { key: "certificates", label: "Certificates", icon: Award },
@@ -1205,6 +1251,15 @@ export default function LearnerProfile() {
         )}
         {tab === "payments" && <PaymentsTab payments={payments} />}
         {tab === "assignments" && <AssignmentsTab assignments={assignments} />}
+        {tab === "papers" && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+            <p className="text-sm text-gray-500 mb-4">
+              The assessment and assignment paper variant this learner sees in each course. Change
+              a paper manually, re-randomize it, or view its history.
+            </p>
+            <LearnerPaperAssignments studentId={id} studentName={profile?.name} />
+          </div>
+        )}
         {tab === "exams" && <ExamsTab exams={exams} />}
         {tab === "scenarioExams" && (
           <ScenarioExamsTab scenarioExams={scenarioExams} />

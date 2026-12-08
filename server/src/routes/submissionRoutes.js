@@ -1,6 +1,5 @@
 
 
-
 // import express from "express";
 // import authMiddleware from "../middleware/authMiddleware.js";
 // import roleMiddleware from "../middleware/roleMiddleware.js";
@@ -17,9 +16,13 @@
 //   acceptAiDraft,
 //   approveSubmission,
 //   requestResubmission,
+//   adminListEligibleLearners,
+//   adminCreateSubmission,
+//   adminUpdateSubmission,
+//   adminDeleteSubmission,
 // } from "../controllers/submissionController.js";
 
-// import upload from "../middleware/upload.js";
+// import upload, { uploadAdminSubmission } from "../middleware/upload.js";
 
 // const router = express.Router();
 
@@ -47,6 +50,27 @@
 // // ─────────────────────────────────────────────
 // // 👨‍🏫 ADMIN / TUTOR ROUTES
 // // ─────────────────────────────────────────────
+
+// // ── Admin management of learner submissions ─────────────────────────────
+// // admin / super_admin ONLY (tutors and learners get 403 from the server even
+// // if they call these URLs directly). Declared before "/:id" so the literal
+// // "admin" segment is never captured as a submission id.
+// const ADMIN_ONLY = [authMiddleware, roleMiddleware(["admin", "super_admin"])];
+
+// router.get("/admin/eligible-learners", ...ADMIN_ONLY, adminListEligibleLearners);
+// router.post(
+//   "/admin",
+//   ...ADMIN_ONLY,
+//   uploadAdminSubmission.single("file"),
+//   adminCreateSubmission
+// );
+// router.patch(
+//   "/admin/:id",
+//   ...ADMIN_ONLY,
+//   uploadAdminSubmission.single("file"),
+//   adminUpdateSubmission
+// );
+// router.delete("/admin/:id", ...ADMIN_ONLY, adminDeleteSubmission);
 
 // // ✅ GET /api/submissions
 // router.get(
@@ -159,6 +183,7 @@ import {
 
 import upload, { uploadAdminSubmission } from "../middleware/upload.js";
 
+import variantGradingLimit from "../middleware/variantGradingLimit.js";
 const router = express.Router();
 
 // ─────────────────────────────────────────────
@@ -247,7 +272,8 @@ router.patch(
 router.post(
   "/:id/ai-grade-text",
   authMiddleware,
-  roleMiddleware(["tutor", "admin", "super_admin"]),
+  roleMiddleware(["admin", "super_admin"]),
+  variantGradingLimit,
   aiGradeText
 );
 
@@ -255,7 +281,8 @@ router.post(
 router.post(
   "/:id/ai-review-project",
   authMiddleware,
-  roleMiddleware(["tutor", "admin", "super_admin"]),
+  roleMiddleware(["admin", "super_admin"]),
+  variantGradingLimit,
   aiReviewProject
 );
 

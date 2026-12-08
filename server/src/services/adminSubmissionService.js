@@ -1,3 +1,5 @@
+
+
 // /**
 //  * adminSubmissionService
 //  *
@@ -43,6 +45,7 @@
 // import { sanitizePlainText, sanitizeFilename } from "../utils/textSanitize.js";
 // import { escapeRegex } from "../utils/learnerFilters.js";
 // import { deriveFullName } from "../utils/nameUtils.js";
+// import { getPaperSnapshotForSubmission } from "./paperAssignmentService.js";
 
 // const SUBMISSION_FOLDER = "assignments/submissions";
 // const NOTE_MAX = 1000;
@@ -374,6 +377,8 @@
 //   const now = new Date();
 
 //   const submissionFile = file ? await uploadPdf(file) : null;
+//   // ✅ Multi-variant papers: link the submission to the learner's paper.
+//   const paperFile = await getPaperSnapshotForSubmission(assignment._id, student._id);
 
 //   let submission;
 //   try {
@@ -383,6 +388,7 @@
 //       status: "submitted",
 //       isLate: computeIsLate(assignment, isLate),
 //       submissionFile,
+//       paperFile,
 //       approvalStatus: assignment.requireAdminApproval ? "pending" : "not_required",
 //       submittedByAdmin: true,
 //       adminSubmittedBy: admin._id,
@@ -507,6 +513,11 @@
 //       totalScore: submission.totalScore,
 //       feedback: submission.feedback,
 //       status: submission.status,
+//       // FIX: snapshot reviewer annotations too — resetGradingState() below
+//       // clears them, same as learner resubmission.
+//       annotations: (submission.annotations || []).map((a) =>
+//         typeof a?.toObject === "function" ? a.toObject() : a,
+//       ),
 //     });
 //   }
 
@@ -692,6 +703,9 @@
 
 
 
+
+
+
 /**
  * adminSubmissionService
  *
@@ -733,10 +747,12 @@ import {
   uploadPdfToCloudinary,
   deletePdfFromCloudinary,
 } from "../utils/cloudinaryPdf.js";
-import { runAutoGrading, computePassFail } from "./submissionService.js";
+import { assertNotGrading } from "./variantGradingService.js";
+import { runAutoGrading, computePassFail, variantMarkFields } from "./submissionService.js";
 import { sanitizePlainText, sanitizeFilename } from "../utils/textSanitize.js";
 import { escapeRegex } from "../utils/learnerFilters.js";
 import { deriveFullName } from "../utils/nameUtils.js";
+import { getPaperSnapshotForSubmission } from "./paperAssignmentService.js";
 
 const SUBMISSION_FOLDER = "assignments/submissions";
 const NOTE_MAX = 1000;
@@ -897,6 +913,7 @@ const uploadPdf = async (file) => {
 
 /** Applies the learner auto-grading rules to the submission's answers. */
 const applyAutoGrading = async (submission, assignment, answerDocs) => {
+  if (submission.variantId || submission.paperFile?.fileId) return;
   const { patches, correctCount, wrongCount, autoScore, allAutoGradable } =
     runAutoGrading(assignment.questions || [], answerDocs);
   if (!patches.length) return;
@@ -934,6 +951,10 @@ const resetGradingState = (submission, assignment) => {
   submission.approvalStatus = assignment.requireAdminApproval ? "pending" : "not_required";
   submission.approvedBy = null;
   submission.approvedAt = null;
+  submission.gradingState = "idle";
+  submission.gradingSnapshot = null;
+  submission.variantQuestionGrades = [];
+  submission.needsHumanReview = false;
   submission.aiDraft = {
     questionGrades: [],
     feedbackText: "",
@@ -1068,6 +1089,8 @@ export const adminCreateSubmissionService = async (
   const now = new Date();
 
   const submissionFile = file ? await uploadPdf(file) : null;
+  // ✅ Multi-variant papers: link the submission to the learner's paper.
+  const paperFile = await getPaperSnapshotForSubmission(assignment._id, student._id);
 
   let submission;
   try {
@@ -1077,6 +1100,10 @@ export const adminCreateSubmissionService = async (
       status: "submitted",
       isLate: computeIsLate(assignment, isLate),
       submissionFile,
+      paperFile,
+      variantId: paperFile?.fileId || null,
+      variantGradingVersionId: paperFile?.gradingVersionId || null,
+      ...(await variantMarkFields(paperFile)),
       approvalStatus: assignment.requireAdminApproval ? "pending" : "not_required",
       submittedByAdmin: true,
       adminSubmittedBy: admin._id,
@@ -1146,17 +1173,18 @@ export const adminUpdateSubmissionService = async (
   admin,
 ) => {
   if (!isObjectId(String(id || ""))) throw new ApiError(400, "Invalid submission id");
-  const submission = await Submission.findById(id).populate(
+  const submission = await Submission.findById(id).select("+gradingLockUntil").populate(
     "studentId",
     "name firstName middleName lastName email",
   );
   if (!submission) throw new ApiError(404, "Submission not found");
 
+  assertNotGrading(submission);
   const assignment = await loadAssignment(submission.assignmentId);
   assertValidPdf(file);
   const answers = parseAnswers(rawAnswers, assignment);
   const adminNote = cleanNote(note);
-  const doReset = parseBool(resetGrading);
+  let doReset = parseBool(resetGrading);
 
   // Work out what actually changes.
   const existingAnswers = await Answer.find({ submissionId: submission._id });
@@ -1169,6 +1197,7 @@ export const adminUpdateSubmissionService = async (
   const lateProvided = isProvided(isLate);
   const lateChanged = lateProvided && parseBool(isLate) !== Boolean(submission.isLate);
   const contentChanged = Boolean(file) || answerChanges.length > 0;
+  if (contentChanged && (submission.variantId || submission.paperFile?.fileId)) doReset = true;
 
   if (!contentChanged && !lateChanged && !doReset && !adminNote) {
     throw new ApiError(400, "No changes were provided");

@@ -1,4 +1,6 @@
 
+
+
 // import crypto from "crypto";
 // import bcrypt from "bcryptjs";
 // import User from "../models/User.js";
@@ -23,6 +25,20 @@
 //   getPeriodBoundaries,
 // } from "../utils/learnerFilters.js";
 // import {
+//   DEFAULT_PAGE_SIZE,
+//   MAX_PAGE_SIZE,
+//   MAX_EXPORT_ROWS as MAX_REGISTRATION_EXPORT_ROWS,
+//   buildRegistrationFilter,
+//   buildRegistrationSort,
+//   getRegistrationStats,
+//   withDisplayName,
+// } from "../services/registrationQueryService.js";
+// import {
+//   OTHER_COURSE_FILTER,
+//   getRegistrationCourseLabel,
+// } from "../utils/registrationCourse.js";
+// import { neutraliseFormula } from "../utils/textSanitize.js";
+// import {
 //   MAX_EXPORT_ROWS,
 //   getPublicExportColumns,
 //   getUnavailableExportColumns,
@@ -32,6 +48,7 @@
 //   buildLearnersWorkbook,
 //   buildExportFilename,
 // } from "../services/learnerExportService.js";
+// import { assignRandomPapersToEnrollment } from "../services/paperAssignmentService.js";
 
 // // ── Create User (student/tutor) ────────────────────────────────────────
 // export const createUser = asyncHandler(async (req, res) => {
@@ -128,6 +145,14 @@
 
 //   student.enrolledCourses.push(course._id);
 //   await student.save();
+
+//   // ✅ Give the learner one random paper variant per assessment/assignment
+//   // slot of the course (idempotent, never throws).
+//   await assignRandomPapersToEnrollment({
+//     studentId: student._id,
+//     courseId: course._id,
+//     actorUser: req.user,
+//   });
 
 //   await auditService.log({
 //     action: "ENROLL_STUDENT",
@@ -323,11 +348,20 @@
 //     success: true,
 //     data: {
 //       roles: USER_ROLES,
-//       courses: courses.map((c) => ({
-//         _id: c._id,
-//         title: c.title,
-//         status: c.status,
-//       })),
+//       // The trailing pseudo-entry lets the Learners filter / export pick
+//       // "learners who registered for a course outside the catalogue".
+//       courses: [
+//         ...courses.map((c) => ({
+//           _id: c._id,
+//           title: c.title,
+//           status: c.status,
+//         })),
+//         {
+//           _id: OTHER_COURSE_FILTER,
+//           title: "OTHERS (course not in catalogue)",
+//           status: "others",
+//         },
+//       ],
 //       // Static schema/derived columns + one column per Exam and Assignment
 //       // (each named after the assessment) so marks can be exported singly.
 //       exportColumns: [
@@ -454,56 +488,76 @@
 // });
 
 // // ── View All Registrations ─────────────────────────────────────────────
+// // Server-side search / filters / sort / pagination (see
+// // services/registrationQueryService.js for the root-cause note). The
+// // response keeps the original { registrations, total } shape and only ADDS
+// // page / limit / totalPages / sortOrder / stats, so existing callers keep
+// // working unchanged. Registrations whose course is missing, deleted or
+// // OTHERS are never dropped — `course` simply comes back null and the
+// // derived `courseLabel` explains why.
+// const REGISTRATION_LIST_POPULATE = [
+//   { path: "student", select: "name email mobile firstName middleName lastName" },
+//   { path: "course", select: "title" },
+//   { path: "partnerInstitute", select: "name code" },
+//   { path: "processedBy", select: "name" },
+//   { path: "requestedCourses.course", select: "title" },
+//   { path: "approvedCourses.course", select: "title" },
+//   { path: "rejectedCourses.course", select: "title" },
+// ];
+
+// const decorateRegistration = (reg) => {
+//   withDisplayName(reg);
+//   reg.courseLabel = getRegistrationCourseLabel(reg);
+//   reg.courseType = reg.course?.title
+//     ? "catalogue"
+//     : reg.isOtherCourse
+//       ? "others"
+//       : "unavailable";
+//   return reg;
+// };
+
 // export const getAllRegistrations = asyncHandler(async (req, res) => {
-//   const { status, paymentStatus, page = 1, limit = 50 } = req.query;
-//   const filter = {};
-//   if (status) filter.status = status;
-//   if (paymentStatus) filter.paymentStatus = paymentStatus;
+//   const limit = clampInt(req.query.limit, DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
+//   const filter = await buildRegistrationFilter(req.query);
+//   const { sort, sortOrder } = buildRegistrationSort(req.query.sortOrder);
+
+//   const [total, stats] = await Promise.all([
+//     Registration.countDocuments(filter),
+//     getRegistrationStats(filter),
+//   ]);
+//   const totalPages = Math.max(Math.ceil(total / limit), 1);
+//   // A page past the end (e.g. after records were removed) returns the
+//   // real last page instead of an empty table.
+//   const page = Math.min(clampInt(req.query.page, 1, 1, 1000000), totalPages);
 
 //   const registrations = await Registration.find(filter)
-//     .populate("student", "name email mobile firstName middleName lastName")
-//     .populate("course", "title")
-//     .populate("partnerInstitute", "name code")
-//     .populate("processedBy", "name")
-//     .populate("requestedCourses.course", "title")
-//     .populate("approvedCourses.course", "title")
-//     .populate("rejectedCourses.course", "title")
-//     .sort({ createdAt: -1 })
+//     .populate(REGISTRATION_LIST_POPULATE)
+//     .sort(sort)
 //     .skip((page - 1) * limit)
-//     .limit(Number(limit))
+//     .limit(limit)
 //     .lean();
 
-//   const formattedRegistrations = registrations.map((reg) => {
-//     if (!reg.student) return reg;
-
-//     const first = reg.student.firstName?.trim() || "";
-//     const middle = reg.student.middleName?.trim() || "";
-//     const last = reg.student.lastName?.trim() || "";
-
-//     reg.student.displayName =
-//       !first && !last
-//         ? (reg.student.name || "").trim()
-//         : [first, middle, last].filter(Boolean).join(" ");
-
-//     return reg;
-//   });
-
-//   const total = await Registration.countDocuments(filter);
-
-//   // res.json({ success: true, data: { registrations, total } });
 //   res.json({
 //     success: true,
 //     data: {
-//       registrations: formattedRegistrations,
+//       registrations: registrations.map(decorateRegistration),
 //       total,
+//       page,
+//       limit,
+//       totalPages,
+//       sortOrder,
+//       stats,
 //     },
 //   });
 // });
 
 // // ── Approve / Reject Registration ──────────────────────────────────────
+// // `courseId` (optional, approve only): links a registration that has no
+// // catalogue course (OTHERS, or a course that was deleted) to a real
+// // catalogue course. The learner's original OTHERS text is preserved.
 // export const processRegistration = asyncHandler(async (req, res) => {
 //   const { id } = req.params;
-//   const { status, remarks } = req.body;
+//   const { status, remarks, courseId } = req.body;
 
 //   if (!["approved", "rejected"].includes(status)) {
 //     throw new ApiError(400, "Status must be approved or rejected");
@@ -517,6 +571,46 @@
 //   if (registration.status !== "pending") {
 //     throw new ApiError(400, `Registration already ${registration.status}`);
 //   }
+//   if (!registration.student) {
+//     throw new ApiError(
+//       409,
+//       "The learner account for this registration no longer exists",
+//     );
+//   }
+
+//   if (courseId !== undefined && courseId !== null && courseId !== "") {
+//     if (status !== "approved") {
+//       throw new ApiError(400, "A course can only be linked when approving");
+//     }
+//     if (registration.course?._id) {
+//       throw new ApiError(
+//         400,
+//         "This registration is already linked to a catalogue course",
+//       );
+//     }
+//     if (typeof courseId !== "string" || !/^[a-f0-9]{24}$/i.test(courseId)) {
+//       throw new ApiError(400, "Invalid course selected");
+//     }
+//     const linkCourse = await Course.findById(courseId).select("title");
+//     if (!linkCourse) throw new ApiError(404, "Selected course not found");
+
+//     const conflict = await Registration.exists({
+//       _id: { $ne: registration._id },
+//       student: registration.student._id,
+//       course: linkCourse._id,
+//     });
+//     if (conflict) {
+//       throw new ApiError(
+//         409,
+//         "This learner already has a registration for the selected course",
+//       );
+//     }
+//     registration.course = linkCourse;
+//     if (registration.isOtherCourse) {
+//       registration.otherCourseLinkedAt = new Date();
+//       registration.otherCourseLinkedBy = req.user._id;
+//     }
+//   }
 
 //   registration.status = status;
 //   registration.remarks = remarks || "";
@@ -529,25 +623,40 @@
 
 //     // Enroll on both sides — User.enrolledCourses AND
 //     // Course.enrolledStudents — so a course's roster always matches what
-//     // each learner's own enrolledCourses list says.
-//     await Promise.all([
-//       User.findByIdAndUpdate(registration.student._id, {
-//         $addToSet: { enrolledCourses: registration.course._id },
-//       }),
-//       Course.findByIdAndUpdate(registration.course._id, {
-//         $addToSet: { enrolledStudents: registration.student._id },
-//       }),
-//     ]);
+//     // each learner's own enrolledCourses list says. A registration with no
+//     // catalogue course (OTHERS not yet linked) has nothing to enroll into.
+//     if (registration.course?._id) {
+//       await Promise.all([
+//         User.findByIdAndUpdate(registration.student._id, {
+//           $addToSet: { enrolledCourses: registration.course._id },
+//         }),
+//         Course.findByIdAndUpdate(registration.course._id, {
+//           $addToSet: { enrolledStudents: registration.student._id },
+//         }),
+//       ]);
+
+//       // ✅ Random paper variants for the newly enrolled learner (idempotent,
+//       // never throws — safe on re-approval).
+//       await assignRandomPapersToEnrollment({
+//         studentId: registration.student._id,
+//         courseId: registration.course._id,
+//         actorUser: req.user,
+//       });
+//     }
 //   }
 
 //   await registration.save();
+
+//   const courseLabel = getRegistrationCourseLabel(registration, {
+//     withOthersPrefix: false,
+//   });
 
 //   // Notification
 //   await notificationService.create({
 //     userId: registration.student._id,
 //     type: "info",
 //     title: `Registration ${status}`,
-//     body: `Your registration for "${registration.course.title}" has been ${status}.`,
+//     body: `Your registration for "${courseLabel}" has been ${status}.`,
 //     referenceId: registration._id,
 //   });
 
@@ -556,7 +665,7 @@
 //     .sendRegistrationStatusEmail(
 //       registration.student.email,
 //       registration.student.name,
-//       registration.course.title,
+//       courseLabel,
 //       status,
 //       remarks,
 //     )
@@ -567,7 +676,11 @@
 //     entity: "Registration",
 //     entityId: registration._id,
 //     performedBy: req.user._id,
-//     details: `${status} registration for ${registration.student.email}`,
+//     details: `${status} registration for ${registration.student.email}${
+//       registration.otherCourseLinkedAt && courseId
+//         ? ` (OTHERS "${registration.otherCourseName}" linked to "${registration.course?.title}")`
+//         : ""
+//     }`,
 //   });
 
 //   res.json({
@@ -578,43 +691,94 @@
 // });
 
 // // ── Export Registrations CSV ───────────────────────────────────────────
+// // Exports ALL registrations matching the filters/search sent as query
+// // params (the same params as the list, minus page/limit) — never just the
+// // visible page. With no params it exports everything, exactly as before.
+// // The original columns keep their names and order; new columns are
+// // appended. Values are CSV-escaped and protected against formula injection.
+// const csvCell = (value) => {
+//   const s = neutraliseFormula(value);
+//   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+// };
+
 // export const exportRegistrationsCSV = asyncHandler(async (req, res) => {
-//   const registrations = await Registration.find()
+//   const filter = await buildRegistrationFilter(req.query);
+//   const { sort } = buildRegistrationSort(req.query.sortOrder);
+
+//   const total = await Registration.countDocuments(filter);
+//   if (total > MAX_REGISTRATION_EXPORT_ROWS) {
+//     throw new ApiError(
+//       413,
+//       `This export would contain ${total.toLocaleString()} rows. Please narrow the filters to ${MAX_REGISTRATION_EXPORT_ROWS.toLocaleString()} rows or fewer.`,
+//     );
+//   }
+
+//   const registrations = await Registration.find(filter)
 //     .populate("student", "name email mobile")
 //     .populate("course", "title")
 //     .populate("partnerInstitute", "name code")
+//     .sort(sort)
 //     .lean();
 
-//   const rows = registrations.map((r) => ({
-//     StudentName: r.student?.name || "",
-//     StudentEmail: r.student?.email || "",
-//     Mobile: r.student?.mobile || "",
-//     Course: r.course?.title || "",
-//     Institute: r.partnerInstitute?.name || "Direct",
-//     Status: r.status,
-//     LMSAccess: r.lmsAccessGranted ? "Yes" : "No",
-//     CreatedAt: r.createdAt?.toISOString() || "",
-//   }));
+//   const headers = [
+//     "StudentName",
+//     "StudentEmail",
+//     "Mobile",
+//     "Course",
+//     "Institute",
+//     "Status",
+//     "LMSAccess",
+//     "CreatedAt",
+//     "RegistrationID",
+//     "CourseType",
+//     "OthersCourseName",
+//     "OthersCourseDetails",
+//     "PaymentStatus",
+//     "Source",
+//   ];
 
-//   if (rows.length === 0) {
-//     return res.json({
-//       success: true,
-//       message: "No registrations found",
-//       data: [],
-//     });
-//   }
+//   const rows = registrations.map((r) => [
+//     r.student?.name || "",
+//     r.student?.email || "",
+//     r.student?.mobile || "",
+//     getRegistrationCourseLabel(r),
+//     r.partnerInstitute?.name || "Direct",
+//     r.status || "",
+//     r.lmsAccessGranted ? "Yes" : "No",
+//     r.createdAt ? new Date(r.createdAt).toISOString() : "",
+//     String(r._id),
+//     r.course?.title ? "Catalogue" : r.isOtherCourse ? "OTHERS" : "Unavailable",
+//     r.isOtherCourse ? r.otherCourseName || "" : "",
+//     r.isOtherCourse ? r.otherCourseDetails || "" : "",
+//     r.paymentStatus || "unpaid",
+//     r.source || "",
+//   ]);
 
-//   const headers = Object.keys(rows[0]).join(",");
-//   const csv = [headers, ...rows.map((r) => Object.values(r).join(","))].join(
-//     "\n",
-//   );
+//   const csv = [headers, ...rows]
+//     .map((row) => row.map(csvCell).join(","))
+//     .join("\n");
 
-//   res.setHeader("Content-Type", "text/csv");
+//   auditService
+//     .log({
+//       action: "EXPORT_REGISTRATIONS",
+//       entity: "Registration",
+//       performedBy: req.user._id,
+//       details: `Exported ${rows.length} registration(s)`,
+//     })
+//     .catch(() => {});
+
+//   res.setHeader("Content-Type", "text/csv; charset=utf-8");
 //   res.setHeader(
 //     "Content-Disposition",
 //     "attachment; filename=registrations.csv",
 //   );
-//   res.send(csv);
+//   res.setHeader("X-Export-Row-Count", String(rows.length));
+//   res.setHeader(
+//     "Access-Control-Expose-Headers",
+//     "Content-Disposition, X-Export-Row-Count",
+//   );
+//   // BOM so Excel opens UTF-8 names (e.g. "José", "राम") correctly.
+//   res.send(`﻿${csv}`);
 // });
 
 // // ═══════════════════════════════════════════════════════════════════════
@@ -684,13 +848,28 @@
 //     .populate("course", "title");
 //   if (!registration) throw new ApiError(404, "Registration not found");
 
+//   // A payment ledger entry (LearnerPayment) always belongs to a real
+//   // catalogue course. OTHERS / missing-course registrations can still have
+//   // their payment STATUS confirmed, but not a ledger entry, until an admin
+//   // links a catalogue course. Checked before anything is written.
+//   const wantsLedgerEntry = Boolean(recordPayment && amount);
+//   if (wantsLedgerEntry && !registration.course?._id) {
+//     throw new ApiError(
+//       400,
+//       "This registration is not linked to a catalogue course, so a payment entry cannot be recorded. Confirm the payment status without an amount, or link a course first.",
+//     );
+//   }
+//   if (wantsLedgerEntry && !registration.student?._id) {
+//     throw new ApiError(409, "The learner account for this registration no longer exists");
+//   }
+
 //   registration.paymentStatus = paymentStatus;
 //   registration.paymentNotes = notes || "";
 //   registration.paymentVerifiedBy = req.user._id;
 //   registration.paymentVerifiedAt = new Date();
 //   await registration.save();
 
-//   if (recordPayment && amount) {
+//   if (wantsLedgerEntry) {
 //     const { default: LearnerPayment } =
 //       await import("../models/LearnerPayment.js");
 //     const { default: CourseEnrollmentFee } =
@@ -722,7 +901,7 @@
 //     entity: "Registration",
 //     entityId: registration._id,
 //     performedBy: req.user._id,
-//     details: `Payment marked ${paymentStatus} for ${registration.student.email}`,
+//     details: `Payment marked ${paymentStatus} for ${registration.student?.email || "deleted learner"}`,
 //   });
 
 //   res.json({
@@ -897,7 +1076,7 @@
 //     timeline.push({
 //       type: "registration",
 //       date: r.createdAt,
-//       label: `Registration (${r.status}) — ${r.course?.title || ""}`,
+//       label: `Registration (${r.status}) — ${getRegistrationCourseLabel(r)}`,
 //     });
 //     if (r.processedAt)
 //       timeline.push({
@@ -1031,7 +1210,14 @@
 //     title: "Registration History",
 //     rows: data.registrations.map((r) => ({
 //       "Registration ID": r._id,
-//       Course: r.course?.title || "",
+//       Course: getRegistrationCourseLabel(r),
+//       "Course Type": r.course?.title
+//         ? "Catalogue"
+//         : r.isOtherCourse
+//           ? "OTHERS (not in catalogue)"
+//           : "Unavailable",
+//       "OTHERS Course Name": r.isOtherCourse ? r.otherCourseName || "" : "",
+//       "OTHERS Course Details": r.isOtherCourse ? r.otherCourseDetails || "" : "",
 //       Status: r.status,
 //       "Requested Courses": (r.requestedCourses || [])
 //         .map((c) => c.course?.title || c.course)
@@ -1168,6 +1354,9 @@
 
 
 
+
+
+
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
@@ -1215,6 +1404,7 @@ import {
   buildLearnersWorkbook,
   buildExportFilename,
 } from "../services/learnerExportService.js";
+import { assignRandomPapersToEnrollment } from "../services/paperAssignmentService.js";
 
 // ── Create User (student/tutor) ────────────────────────────────────────
 export const createUser = asyncHandler(async (req, res) => {
@@ -1311,6 +1501,14 @@ export const enrollStudent = asyncHandler(async (req, res) => {
 
   student.enrolledCourses.push(course._id);
   await student.save();
+
+  // ✅ Give the learner one random paper variant per assessment/assignment
+  // slot of the course (idempotent, never throws).
+  await assignRandomPapersToEnrollment({
+    studentId: student._id,
+    courseId: course._id,
+    actorUser: req.user,
+  });
 
   await auditService.log({
     action: "ENROLL_STUDENT",
@@ -1792,6 +1990,14 @@ export const processRegistration = asyncHandler(async (req, res) => {
           $addToSet: { enrolledStudents: registration.student._id },
         }),
       ]);
+
+      // ✅ Random paper variants for the newly enrolled learner (idempotent,
+      // never throws — safe on re-approval).
+      await assignRandomPapersToEnrollment({
+        studentId: registration.student._id,
+        courseId: registration.course._id,
+        actorUser: req.user,
+      });
     }
   }
 
@@ -2142,7 +2348,7 @@ export const buildLearnerProfileData = async (id) => {
         "title totalMarks courseId assessmentType passingMarks",
       )
       .select(
-        "assignmentId totalScore feedback status passFail approvalStatus resubmissionCount aiDraft createdAt gradedAt approvedAt",
+        "assignmentId totalScore feedback status passFail approvalStatus resubmissionCount aiDraft createdAt gradedAt approvedAt variantTotalMarks variantPassingMarks",
       )
       .lean(),
     ExamAttempt.find({ studentId: id }).populate("examId", "title").lean(),
@@ -2417,9 +2623,9 @@ export const exportLearnerHistory = asyncHandler(async (req, res) => {
     title: "Assignment History",
     rows: data.assignments.map((a) => ({
       Assignment: a.assignmentId?.title || "",
-      "Total Marks": a.assignmentId?.totalMarks ?? "",
+      "Total Marks": a.variantTotalMarks ?? a.assignmentId?.totalMarks ?? "",
       "Obtained Marks": a.totalScore ?? "",
-      "Passing Marks": a.assignmentId?.passingMarks ?? "",
+      "Passing Marks": a.variantPassingMarks ?? a.assignmentId?.passingMarks ?? "",
       Result: a.passFail || "",
       "Approval Status": a.approvalStatus || "",
       "Submitted At": a.createdAt,

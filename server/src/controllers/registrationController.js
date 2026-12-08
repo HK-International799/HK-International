@@ -1,6 +1,4 @@
 
-
-
 // import bcrypt from "bcryptjs";
 // import crypto from "crypto";
 
@@ -26,7 +24,10 @@
 //   validateCourseSelection,
 //   validateConfirmation,
 //   getRequestedCourseIds,
+//   isOtherCourseRequested,
+//   getOtherCourseInput,
 // } from "../validators/registrationValidator.js";
+// import { OTHER_COURSE_LABEL } from "../utils/registrationCourse.js";
 
 // // Upper bound on how long a registration response may wait for the admin
 // // alert email to finish sending (it never waits for failures/retries).
@@ -117,24 +118,40 @@
 //   const errors = [...personalErrors, ...courseErrors, ...confirmationErrors];
 //   if (errors.length) throw new ApiError(400, errors.join(". "));
 
+//   // ── OTHERS course (course not in the normal catalogue) ────────────────
+//   // Validation above already guarantees OTHERS is never combined with a
+//   // listed course and that a Course Name is present. No catalogue Course is
+//   // created for it — the learner-typed values live on the Registration.
+//   const isOtherCourse = isOtherCourseRequested(req.body);
+//   const otherCourse = isOtherCourse
+//     ? getOtherCourseInput(req.body)
+//     : { otherCourseName: "", otherCourseDetails: "" };
+
+//   if (isOtherCourse && batchId) {
+//     throw new ApiError(
+//       400,
+//       "A batch cannot be selected for a course outside the catalogue",
+//     );
+//   }
+
 //   // Registration Requirement 3: multiple course selection. First selected
 //   // course becomes the primary/legacy `course` on this Registration; all
 //   // selected courses are preserved in requestedCourses[].
-//   const requestedCourseIds = getRequestedCourseIds(req.body);
-//   const primaryCourseId = requestedCourseIds[0];
+//   const requestedCourseIds = isOtherCourse ? [] : getRequestedCourseIds(req.body);
+//   const primaryCourseId = isOtherCourse ? null : requestedCourseIds[0];
 
 //   const normalizedEmail = String(email).trim().toLowerCase();
 //   const normalizedMobile = String(mobile).trim();
 
-//   const courses = await Course.find({ _id: { $in: requestedCourseIds } });
+//   const courses = isOtherCourse
+//     ? []
+//     : await Course.find({ _id: { $in: requestedCourseIds } });
 //   if (courses.length !== requestedCourseIds.length) {
 //     throw new ApiError(404, "One or more selected courses were not found");
 //   }
-//   const courseById = new Map(courses.map((c) => [String(c._id), c]));
-//   const primaryCourse = courseById.get(String(primaryCourseId));
 
 //   let batch = null;
-//   if (batchId) {
+//   if (batchId && !isOtherCourse) {
 //     batch = await Batch.findOne({ _id: batchId, courseId: primaryCourseId });
 //     if (!batch)
 //       throw new ApiError(404, "Selected batch not found for this course");
@@ -165,15 +182,30 @@
 //   if (student) {
 //     // Existing learner -- make sure they're not duplicating any of the
 //     // SAME requested courses.
-//     const existingRegs = await Registration.find({
-//       student: student._id,
-//       course: { $in: requestedCourseIds },
-//     }).select("course");
-//     if (existingRegs.length) {
-//       throw new ApiError(
-//         409,
-//         "A registration for one or more of these courses already exists for this email/mobile",
-//       );
+//     if (isOtherCourse) {
+//       // One open (not-yet-linked) OTHERS registration per learner: the
+//       // {student, course} unique index treats course:null as a value.
+//       const existingOther = await Registration.exists({
+//         student: student._id,
+//         course: null,
+//       });
+//       if (existingOther) {
+//         throw new ApiError(
+//           409,
+//           "You already have a registration for a course outside our catalogue that is awaiting review. Please contact us to add another course.",
+//         );
+//       }
+//     } else {
+//       const existingRegs = await Registration.find({
+//         student: student._id,
+//         course: { $in: requestedCourseIds },
+//       }).select("course");
+//       if (existingRegs.length) {
+//         throw new ApiError(
+//           409,
+//           "A registration for one or more of these courses already exists for this email/mobile",
+//         );
+//       }
 //     }
 //     if (student.email !== normalizedEmail) {
 //       throw new ApiError(
@@ -215,6 +247,9 @@
 //   const registration = await Registration.create({
 //     student: student._id,
 //     course: primaryCourseId,
+//     isOtherCourse,
+//     otherCourseName: otherCourse.otherCourseName,
+//     otherCourseDetails: otherCourse.otherCourseDetails,
 //     batch: batch ? batch._id : null,
 //     status: "pending",
 //     paymentStatus: "unpaid",
@@ -234,7 +269,9 @@
 //   const admins = await User.find({ role: { $in: ["admin", "super_admin"] } })
 //     .select("_id")
 //     .lean();
-//   const courseTitles = courses.map((c) => c.title).join(", ");
+//   const courseTitles = isOtherCourse
+//     ? `${OTHER_COURSE_LABEL} — ${otherCourse.otherCourseName}`
+//     : courses.map((c) => c.title).join(", ");
 //   await notificationService.createBulk(
 //     admins.map((a) => a._id),
 //     {
@@ -314,6 +351,8 @@
 
 //       status: registration.status,
 //       requestedCourses: requestedCourseIds,
+//       isOtherCourse,
+//       otherCourseName: otherCourse.otherCourseName,
 
 //       isNewUser,
 
@@ -409,7 +448,10 @@
 // export const getRegistrationStatus = asyncHandler(async (req, res) => {
 //   const { id } = req.params;
 
+//   // Public (unauthenticated) endpoint: never return the generated default
+//   // password — it is only shown once, in the create response, and to admins.
 //   const registration = await Registration.findById(id)
+//     .select("-defaultPassword")
 //     .populate("student", "name firstName middleName lastName email mobile")
 //     .populate("course", "title")
 //     .populate("batch", "name startDate endDate")
@@ -587,6 +629,10 @@
 
 
 
+
+
+
+
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 
@@ -616,6 +662,7 @@ import {
   getOtherCourseInput,
 } from "../validators/registrationValidator.js";
 import { OTHER_COURSE_LABEL } from "../utils/registrationCourse.js";
+import { assignRandomPapersToEnrollment } from "../services/paperAssignmentService.js";
 
 // Upper bound on how long a registration response may wait for the admin
 // alert email to finish sending (it never waits for failures/retries).
@@ -1152,6 +1199,14 @@ export const approveRequestedCourse = asyncHandler(async (req, res) => {
       $addToSet: { enrolledStudents: registration.student },
     }),
   ]);
+
+  // ✅ Random paper variants for the newly enrolled learner (idempotent,
+  // never throws — safe on re-approval).
+  await assignRandomPapersToEnrollment({
+    studentId: registration.student,
+    courseId,
+    actorUser: req.user,
+  });
 
   await auditService.log({
     action: "REGISTRATION_COURSE_APPROVED",

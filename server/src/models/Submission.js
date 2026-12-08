@@ -2,6 +2,40 @@
 
 // import mongoose from "mongoose";
 
+// // FIX: Document annotation sub-schema extracted so the live `annotations`
+// // array and each `submissionHistory` entry share ONE definition.
+// // Additive only: the 5 legacy types and `note` are unchanged, so existing
+// // documents load and save exactly as before (new fields default to ""/null).
+// export const ANNOTATION_TYPE_ENUM = [
+//   "correct",
+//   "wrong",
+//   "partial",
+//   "note",
+//   "star",
+//   "text", // free-text reviewer feedback
+//   "mark", // numeric mark written on the page
+// ];
+
+// const annotationSchema = new mongoose.Schema(
+//   {
+//     id: { type: String, required: true },          // uid generated on frontend
+//     page: { type: Number, required: true },        // 1-based page number
+//     xPct: { type: Number, required: true },        // 0-100 % from left
+//     yPct: { type: Number, required: true },        // 0-100 % from top
+//     type: {
+//       type: String,
+//       enum: ANNOTATION_TYPE_ENUM,
+//       required: true,
+//     },
+//     note: { type: String, default: "" },           // legacy label/comment
+//     text: { type: String, default: "", maxlength: 2000 }, // type:"text"
+//     marks: { type: Number, default: null, min: 0 },       // type:"mark"
+//     wPct: { type: Number, default: null },         // text box width, % of page width
+//   },
+//   // NOTE: default `_id` kept on purpose — the previous inline definition
+//   // produced one per annotation, so existing stored rows keep their shape.
+// );
+
 // const submissionSchema = new mongoose.Schema(
 //   {
 //     assignmentId: {
@@ -23,6 +57,17 @@
 //       url: { type: String, default: null },
 //       public_id: { type: String, default: null },
 //       originalName: { type: String, default: null },
+//     },
+
+//     // ✅ MULTI-VARIANT PAPERS — snapshot of the paper variant this
+//     // submission answers (Assignment.files[]._id + name/url at submit time).
+//     // Kept even if the learner is later reassigned, so a reviewer always
+//     // marks against the paper the learner actually answered. Null on
+//     // submissions to slots with no paper file.
+//     paperFile: {
+//       fileId: { type: mongoose.Schema.Types.ObjectId, default: null },
+//       originalName: { type: String, default: null },
+//       url: { type: String, default: null },
 //     },
 
 //     totalScore: { type: Number, default: null },
@@ -53,20 +98,8 @@
 //     // ✅ NEW: Document-level annotations placed by admin on the PDF/DOCX viewer
 //     // Each entry stores the exact page + % position so they render at the
 //     // correct spot regardless of zoom level or viewport size.
-//     annotations: [
-//       {
-//         id: { type: String, required: true },          // uid generated on frontend
-//         page: { type: Number, required: true },        // 1-based page number
-//         xPct: { type: Number, required: true },        // 0-100 % from left
-//         yPct: { type: Number, required: true },        // 0-100 % from top
-//         type: {
-//           type: String,
-//           enum: ["correct", "wrong", "partial", "note", "star"],
-//           required: true,
-//         },
-//         note: { type: String, default: "" },           // optional label/comment
-//       },
-//     ],
+//     // FIX: now uses the shared annotationSchema (adds "text" / "mark").
+//     annotations: [annotationSchema],
 
 //     status: {
 //       type: String,
@@ -124,6 +157,9 @@
 //         totalScore: { type: Number, default: null },
 //         feedback: { type: String, default: "" },
 //         status: { type: String, default: "" },
+//         // FIX: snapshot of the reviewer's document annotations for this
+//         // attempt (previously discarded on resubmission).
+//         annotations: { type: [annotationSchema], default: [] },
 //       },
 //     ],
 
@@ -186,8 +222,11 @@
 
 // // Prevent duplicate submissions
 // submissionSchema.index({ assignmentId: 1, studentId: 1 }, { unique: true });
+// // "Is any submission still pointing at this paper variant?" (safe file delete)
+// submissionSchema.index({ "paperFile.fileId": 1 }, { sparse: true });
 
 // export default mongoose.model("Submission", submissionSchema);
+
 
 
 
@@ -253,6 +292,29 @@ const submissionSchema = new mongoose.Schema(
       originalName: { type: String, default: null },
     },
 
+    // ✅ MULTI-VARIANT PAPERS — snapshot of the paper variant this
+    // submission answers (Assignment.files[]._id + name/url at submit time).
+    // Kept even if the learner is later reassigned, so a reviewer always
+    // marks against the paper the learner actually answered. Null on
+    // submissions to slots with no paper file.
+    paperFile: {
+      fileId: { type: mongoose.Schema.Types.ObjectId, default: null },
+      originalName: { type: String, default: null },
+      url: { type: String, default: null },
+    },
+
+    variantId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    variantGradingVersionId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    variantQuestionGrades: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    variantTotalMarks: { type: Number, default: null },
+    variantPassingMarks: { type: Number, default: null },
+    gradingSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    gradingHistory: { type: [mongoose.Schema.Types.Mixed], default: [], select: false },
+    gradingState: { type: String, enum: ["idle", "running", "draft_ready", "awaiting_grading_setup", "failed"], default: "idle" },
+    gradingError: { type: String, default: "", select: false },
+    gradingLockUntil: { type: Date, default: null, select: false },
+    gradingLockToken: { type: String, default: null, select: false },
+    needsHumanReview: { type: Boolean, default: false },
     totalScore: { type: Number, default: null },
 
     gradedBy: {
@@ -349,6 +411,10 @@ const submissionSchema = new mongoose.Schema(
     // AI grading draft — generated by geminiService, never auto-applied.
     // Admin must explicitly "Accept Draft" / "Accept & Edit".
     aiDraft: {
+      variantQuestions: { type: [mongoose.Schema.Types.Mixed], default: [] },
+      snapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+      confidence: { type: Number, default: null },
+      needsHumanReview: { type: Boolean, default: false },
       questionGrades: [
         {
           questionId: { type: mongoose.Schema.Types.ObjectId, ref: "Question" },
@@ -405,5 +471,9 @@ const submissionSchema = new mongoose.Schema(
 
 // Prevent duplicate submissions
 submissionSchema.index({ assignmentId: 1, studentId: 1 }, { unique: true });
+// "Is any submission still pointing at this paper variant?" (safe file delete)
+submissionSchema.index({ "paperFile.fileId": 1 }, { sparse: true });
+
+submissionSchema.index({ assignmentId: 1, variantId: 1 });
 
 export default mongoose.model("Submission", submissionSchema);
