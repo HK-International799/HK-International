@@ -1,6 +1,7 @@
 
 
 
+
 // import mongoose from "mongoose";
 
 // // ── Paper variant (one uploaded PDF inside an assessment/assignment slot) ──
@@ -20,7 +21,9 @@
 
 //     // Inactive or deleted variants are excluded from future random picks;
 //     // learners who already have them keep access.
-//     isActive: { type: Boolean, default: true },
+//     isActive: { type: Boolean, default: false },
+//     gradingStatus: { type: String, enum: ["draft", "ready", "archived"], default: "draft" },
+//     gradingVersionId: { type: mongoose.Schema.Types.ObjectId, default: null },
 //     isDeleted: { type: Boolean, default: false },
 //     deletedAt: { type: Date, default: null },
 //     deletedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
@@ -150,11 +153,13 @@
 
 //     // AI grading configuration (written_assessment / project_submission)
 //     gradingPrompt: {
+//       select: false,
 //       type: String,
 //       default: "",
 //     },
 
 //     answerKey: {
+//       select: false,
 //       type: String,
 //       default: "",
 //     },
@@ -209,7 +214,12 @@
 // // Resolving a fileId back to its slot (migration / integrity checks).
 // assignmentSchema.index({ "files._id": 1 });
 
+// assignmentSchema.index({ "files.gradingVersionId": 1 });
+
 // export default mongoose.model("Assignment", assignmentSchema);
+
+
+
 
 
 
@@ -242,6 +252,30 @@ const paperFileSchema = new mongoose.Schema(
 
     // true for the item created from the old single `file` field
     isLegacy: { type: Boolean, default: false },
+
+    // ── Per-variant setup (non-secret display data) ──
+    // The answer key and AI checking prompt themselves live in
+    // VariantGradingVersion (never read by learner routes); these are only
+    // counts / totals for badges and the learner's marks display.
+    label: { type: String, default: "", trim: true, maxlength: 120 },
+    answerKeyCount: { type: Number, default: 0 },
+    totalMarks: { type: Number, default: null }, // null = inherit slot totalMarks
+    passMark: { type: Number, default: null }, // null = inherit slot passingMarks
+    // PDFs replaced on this variant are kept (submissions may link to them).
+    replacedFiles: {
+      type: [
+        {
+          _id: false,
+          url: String,
+          public_id: String,
+          originalName: String,
+          size: Number,
+          replacedAt: { type: Date, default: Date.now },
+          replacedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        },
+      ],
+      default: [],
+    },
 
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     uploadedAt: { type: Date, default: Date.now },

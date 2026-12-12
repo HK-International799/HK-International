@@ -1,8 +1,9 @@
 
 
 
-// import { useEffect, useState, useRef } from "react";
+// import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // import { useNavigate } from "react-router-dom";
+// import { useAdminAuth } from "../../contexts/AdminAuthContext";
 // import AdminLayout from "../../components/layout/AdminLayout";
 // import {
 //   PageHeader,
@@ -23,6 +24,13 @@
 //   togglePublish,
 // } from "../../services/assignmentService";
 // import { getCourses } from "../../services/courseService";
+// import { getVariantConfig, getSlotVariants } from "../../services/paperAssignmentService";
+// import PaperVariantsModal from "../../components/papers/PaperVariantsModal";
+// import VariantsSection, {
+//   variantsFromServer,
+//   serializeVariants,
+// } from "../../components/papers/VariantsSection";
+// import { useToasts, Toasts, useConfirm, errMsg } from "../../components/papers/paperUi";
 // import {
 //   Plus,
 //   ClipboardList,
@@ -43,6 +51,7 @@
 //   RefreshCw,
 //   Sparkles,
 //   Info,
+//   Files,
 // } from "lucide-react";
 
 // // ── constants ──────────────────────────────────────────────────────────────
@@ -116,9 +125,25 @@
 //   rubric: "",
 // };
 
+// // Fallback limits until GET /paper-assignments/variant-config answers (the
+// // server enforces the real limits).
+// const PAPER_FORM_LIMITS = { maxFiles: 10, maxFileMb: 4, maxRequestMb: 4.4, testPdfMaxMb: 7 };
+
+// // Comparable snapshot of the form for the unsaved-changes warning.
+// const formSnapshot = (form, questions, variants) =>
+//   JSON.stringify({
+//     form,
+//     questions,
+//     variants: variants.map(({ open, file, ...v }) => ({ ...v, file: file ? `${file.name}:${file.size}` : null })),
+//   });
+
+// const paperCount = (a) => (a?.files || []).filter((f) => !f.isDeleted).length;
+
 // export default function Assignments() {
 //   const navigate = useNavigate();
-//   const fileRef = useRef(null);
+//   const { user: authUser } = useAdminAuth() || {};
+//   // Learner ↔ paper reassignment is admin-only (server enforces this too).
+//   const canManageLearnerPapers = ["admin", "super_admin"].includes(authUser?.role);
 
 //   const [assignments, setAssignments] = useState([]);
 //   const [courses, setCourses] = useState([]);
@@ -134,11 +159,43 @@
 
 //   const [form, setForm] = useState(emptyForm);
 //   const [questions, setQuestions] = useState([]);
-//   const [file, setFile] = useState(null); // File object for upload
+//   // Variants section: every PDF + key + AI prompt, saved WITH the assignment
+//   // in one request (see handleSave).
+//   const [variants, setVariants] = useState([]);
+//   const [variantsLoading, setVariantsLoading] = useState(false);
+//   const [variantsLoadError, setVariantsLoadError] = useState("");
+//   const [variantConfig, setVariantConfig] = useState({ defaultPrompt: "", limits: PAPER_FORM_LIMITS });
+//   const [variantErrors, setVariantErrors] = useState({ byClient: {}, global: [] });
+//   const [uploadStatus, setUploadStatus] = useState("");
+//   const savedSnapshot = useRef("");
+//   const { toasts, push: toast, dismiss: dismissToast } = useToasts();
+//   const { confirm, dialog: confirmDialog } = useConfirm();
+//   const isAdminUser = ["admin", "super_admin"].includes(authUser?.role);
+//   // { _id, title, tab } — slot whose paper variants are being managed
+//   const [variantsTarget, setVariantsTarget] = useState(null);
 
 //   useEffect(() => {
 //     load();
+//     getVariantConfig()
+//       .then((c) => c && setVariantConfig({ defaultPrompt: c.defaultPrompt || "", limits: { ...PAPER_FORM_LIMITS, ...(c.limits || {}) } }))
+//       .catch(() => {});
 //   }, []);
+
+//   const isDirty = useMemo(
+//     () => showCreate && savedSnapshot.current !== "" && formSnapshot(form, questions, variants) !== savedSnapshot.current,
+//     [showCreate, form, questions, variants],
+//   );
+
+//   // Browser-level unsaved-changes warning (tab close / reload).
+//   useEffect(() => {
+//     if (!isDirty) return undefined;
+//     const onUnload = (e) => {
+//       e.preventDefault();
+//       e.returnValue = "";
+//     };
+//     window.addEventListener("beforeunload", onUnload);
+//     return () => window.removeEventListener("beforeunload", onUnload);
+//   }, [isDirty]);
 
 //   const load = async () => {
 //     setLoading(true);
@@ -158,14 +215,34 @@
 //   const openCreate = () => {
 //     setForm(emptyForm);
 //     setQuestions([]);
-//     setFile(null);
+//     setVariants([]);
+//     setVariantsLoadError("");
+//     setVariantErrors({ byClient: {}, global: [] });
 //     setEditTarget(null);
 //     setError("");
+//     savedSnapshot.current = formSnapshot(emptyForm, [], []);
 //     setShowCreate(true);
 //   };
 
-//   const openEdit = (a) => {
-//     setForm({
+//   const loadVariantsFor = useCallback(async (a) => {
+//     setVariantsLoading(true);
+//     setVariantsLoadError("");
+//     try {
+//       const data = await getSlotVariants(a._id);
+//       const rows = variantsFromServer(data?.variants || []);
+//       setVariants(rows);
+//       return rows;
+//     } catch (err) {
+//       setVariantsLoadError(errMsg(err, "Could not load the variants of this assignment."));
+//       setVariants([]);
+//       return [];
+//     } finally {
+//       setVariantsLoading(false);
+//     }
+//   }, []);
+
+//   const openEdit = async (a) => {
+//     const editForm = {
 //       title: a.title || "",
 //       description: a.description || "",
 //       courseId: a.courseId?._id || a.courseId || "",
@@ -186,30 +263,51 @@
 //       aiGradingEnabled: a.aiGradingEnabled || false,
 //       preventBlankSubmission: a.preventBlankSubmission ?? true,
 //       unlimitedRetriesForBlank: a.unlimitedRetriesForBlank ?? true,
-//     });
-//     setQuestions(
-//       (a.questions || []).map((q) => ({
-//         type: q.type || "short_answer",
-//         prompt: q.prompt || "",
-//         marks: q.marks ?? 5,
-//         options: q.options || [],
-//         correctAnswer: q.correctAnswer || "",
-//         correctAnswers: q.correctAnswers || [],
-//         rubric: q.rubric || "",
-//       })),
-//     );
-//     setFile(null);
+//     };
+//     const editQuestions = (a.questions || []).map((q) => ({
+//       type: q.type || "short_answer",
+//       prompt: q.prompt || "",
+//       marks: q.marks ?? 5,
+//       options: q.options || [],
+//       correctAnswer: q.correctAnswer || "",
+//       correctAnswers: q.correctAnswers || [],
+//       rubric: q.rubric || "",
+//     }));
+//     setForm(editForm);
+//     setQuestions(editQuestions);
+//     setVariants([]);
+//     setVariantErrors({ byClient: {}, global: [] });
 //     setEditTarget(a);
 //     setShowCreate(true);
 //     setError("");
+//     savedSnapshot.current = "";
+//     const rows = await loadVariantsFor(a);
+//     savedSnapshot.current = formSnapshot(editForm, editQuestions, rows);
 //   };
 
-//   const closeModal = () => {
+//   const resetModal = () => {
 //     setShowCreate(false);
 //     setEditTarget(null);
-//     setFile(null);
+//     setVariants([]);
+//     setVariantErrors({ byClient: {}, global: [] });
 //     setQuestions([]);
 //     setError("");
+//     savedSnapshot.current = "";
+//   };
+
+//   const closeModal = async () => {
+//     if (saving) return;
+//     if (
+//       isDirty &&
+//       !(await confirm({
+//         title: "Discard unsaved changes?",
+//         message: "You have unsaved changes in this assignment (including its variants). Close without saving?",
+//         confirmLabel: "Discard changes",
+//         danger: true,
+//       }))
+//     )
+//       return;
+//     resetModal();
 //   };
 
 //   // ── Question helpers ───────────────────────────────────────────────────────
@@ -336,8 +434,24 @@
 //       }
 //     }
 
-//     if (form.aiGradingEnabled && !form.gradingPrompt.trim()) {
+//     // Variant papers have their own AI checking prompt (with fallbacks), so
+//     // the slot prompt is only required for the classic AI grading flow.
+//     if (form.aiGradingEnabled && !form.gradingPrompt.trim() && !variants.some((v) => !v.remove)) {
 //       return "Add grading instructions for the AI grader, or turn AI grading off";
+//     }
+
+//     const liveVariants = variants.filter((v) => !v.remove);
+//     const labels = new Set();
+//     for (const v of liveVariants) {
+//       const label = v.label.trim().toLowerCase();
+//       if (!label) return "Every variant needs a label";
+//       if (labels.has(label)) return `Two variants are both labelled "${v.label.trim()}"`;
+//       labels.add(label);
+//       if (!v.file && !v.existingFile) return `"${v.label}" needs a PDF`;
+//     }
+//     const newBytes = liveVariants.reduce((sum, v) => sum + (v.file ? v.file.size : 0), 0);
+//     if (newBytes > variantConfig.limits.maxRequestMb * 1024 * 1024) {
+//       return `The new variant PDFs are too large for one save (${(newBytes / 1024 / 1024).toFixed(1)} MB of ${variantConfig.limits.maxRequestMb} MB). Save with fewer new PDFs, then add the rest by editing.`;
 //     }
 
 //     return "";
@@ -345,54 +459,139 @@
 
 //   // ── save ───────────────────────────────────────────────────────────────────
 
+//   // Map server problems ({ index, field, message }) back onto variant cards.
+//   const applyVariantProblems = (problems, indexToClientId) => {
+//     const byClient = {};
+//     const global = [];
+//     for (const p of problems || []) {
+//       const clientId = indexToClientId[p.index];
+//       if (clientId) byClient[clientId] = { ...(byClient[clientId] || {}), [p.field]: p.message };
+//       else global.push(p.message);
+//     }
+//     setVariantErrors({ byClient, global });
+//     // Open the cards that have errors so the admin sees them.
+//     setVariants((rows) => rows.map((r) => (byClient[r.clientId] ? { ...r, open: true } : r)));
+//   };
+
+//   const buildFormData = (variantPayload, extra = {}) => {
+//     const fd = new FormData();
+//     fd.append("title", form.title.trim());
+//     fd.append("description", form.description.trim());
+//     fd.append("courseId", form.courseId);
+//     if (form.dueDate) fd.append("dueDate", form.dueDate);
+//     if (form.totalMarks !== "") fd.append("totalMarks", form.totalMarks);
+//     fd.append("isPublished", form.isPublished);
+//     if (questions.length > 0) fd.append("questions", JSON.stringify(questions));
+
+//     // Assessment configuration
+//     fd.append("assessmentType", form.assessmentType || "general");
+//     fd.append("instructions", form.instructions || "");
+//     if (form.passingMarks !== "") fd.append("passingMarks", form.passingMarks);
+//     fd.append("maxAttempts", form.maxAttempts || 1);
+//     fd.append("allowResubmission", form.allowResubmission);
+//     fd.append("maxResubmissions", form.maxResubmissions ?? 3);
+//     fd.append("requireAdminApproval", form.requireAdminApproval);
+//     fd.append("showCorrectAnswers", form.showCorrectAnswers);
+//     fd.append("gradingPrompt", form.gradingPrompt || "");
+//     fd.append("answerKey", form.answerKey || "");
+//     fd.append("useAnswerKeyForGrading", form.useAnswerKeyForGrading);
+//     fd.append("aiGradingEnabled", form.aiGradingEnabled);
+
+//     // Submission integrity
+//     fd.append("preventBlankSubmission", form.preventBlankSubmission);
+//     fd.append("unlimitedRetriesForBlank", form.unlimitedRetriesForBlank);
+
+//     // Variants: ONE request with every PDF + key + prompt. The server
+//     // validates everything first and saves all-or-nothing.
+//     if (variantPayload.json.length) {
+//       fd.append("variants", JSON.stringify(variantPayload.json));
+//       variantPayload.files.forEach((f) => fd.append("variantFiles", f, f.name));
+//     }
+//     if (extra.confirmWarnings) fd.append("confirmWarnings", "true");
+//     if (extra.confirmReplace) fd.append("confirmReplace", "true");
+//     return fd;
+//   };
+
 //   const handleSave = async () => {
 //     setError("");
+//     setVariantErrors({ byClient: {}, global: [] });
 //     const validationError = validate();
 //     if (validationError) return setError(validationError);
 
+//     const variantPayload = serializeVariants(variants, { isAdmin: isAdminUser });
+//     const hasUploads = variantPayload.files.length > 0;
+//     const extra = {};
 //     setSaving(true);
 //     try {
-//       const fd = new FormData();
-//       fd.append("title", form.title.trim());
-//       fd.append("description", form.description.trim());
-//       fd.append("courseId", form.courseId);
-//       if (form.dueDate) fd.append("dueDate", form.dueDate);
-//       if (form.totalMarks !== "") fd.append("totalMarks", form.totalMarks);
-//       fd.append("isPublished", form.isPublished);
-//       if (questions.length > 0)
-//         fd.append("questions", JSON.stringify(questions));
-//       if (file) fd.append("file", file);
-
-//       // Assessment configuration
-//       fd.append("assessmentType", form.assessmentType || "general");
-//       fd.append("instructions", form.instructions || "");
-//       if (form.passingMarks !== "") fd.append("passingMarks", form.passingMarks);
-//       fd.append("maxAttempts", form.maxAttempts || 1);
-//       fd.append("allowResubmission", form.allowResubmission);
-//       fd.append("maxResubmissions", form.maxResubmissions ?? 3);
-//       fd.append("requireAdminApproval", form.requireAdminApproval);
-//       fd.append("showCorrectAnswers", form.showCorrectAnswers);
-//       fd.append("gradingPrompt", form.gradingPrompt || "");
-//       fd.append("answerKey", form.answerKey || "");
-//       fd.append("useAnswerKeyForGrading", form.useAnswerKeyForGrading);
-//       fd.append("aiGradingEnabled", form.aiGradingEnabled);
-
-//       // Submission integrity
-//       fd.append("preventBlankSubmission", form.preventBlankSubmission);
-//       fd.append("unlimitedRetriesForBlank", form.unlimitedRetriesForBlank);
-
-//       if (editTarget) {
-//         await updateAssignment(editTarget._id, fd);
-//       } else {
-//         await createAssignment(fd);
+//       // Retries only after the admin confirms warnings / PDF replacement.
+//       for (let attempt = 0; attempt < 3; attempt += 1) {
+//         setUploadStatus(hasUploads ? "Uploading 0%…" : "Saving…");
+//         const options = hasUploads
+//           ? {
+//               onUploadProgress: (e) => {
+//                 if (!e.total) return;
+//                 const pct = Math.round((e.loaded / e.total) * 100);
+//                 setUploadStatus(pct < 100 ? `Uploading ${pct}%…` : "Checking and saving all variants…");
+//               },
+//             }
+//           : {};
+//         try {
+//           const fd = buildFormData(variantPayload, extra);
+//           if (editTarget) await updateAssignment(editTarget._id, fd, options);
+//           else await createAssignment(fd, options);
+//           break;
+//         } catch (err) {
+//           const status = err.response?.status;
+//           const details = err.response?.data?.details;
+//           if (status === 422 && details?.needsConfirmation && !extra.confirmWarnings) {
+//             const ok = await confirm({
+//               title: "Answer key warnings",
+//               message: [
+//                 ...details.warnings.map((w) => `${w.label}: ${w.warnings.join(" · ")}`),
+//                 "Unrecognised lines are ignored. Save anyway?",
+//               ],
+//               confirmLabel: "Save anyway",
+//             });
+//             if (!ok) return setError("Not saved. Fix the answer key warnings or confirm them to save.");
+//             extra.confirmWarnings = true;
+//             continue;
+//           }
+//           if (status === 409 && details?.needsReplaceConfirmation && !extra.confirmReplace) {
+//             const ok = await confirm({
+//               title: "Replace a PDF learners already have?",
+//               message: [
+//                 ...details.replace.map((r) => `"${r.label}" is assigned to ${r.assignedCount} learner(s).`),
+//                 "They will see the new PDF from now on. Their existing submissions and grades are not changed.",
+//               ],
+//               confirmLabel: "Replace PDF",
+//               danger: true,
+//             });
+//             if (!ok) return setError("Not saved. Undo the PDF replacement or confirm it.");
+//             extra.confirmReplace = true;
+//             continue;
+//           }
+//           if (details?.variants) applyVariantProblems(details.variants, variantPayload.indexToClientId);
+//           throw err;
+//         }
 //       }
 
-//       closeModal();
+//       const n = variantPayload.json.filter((v) => !v.remove).length;
+//       toast(
+//         editTarget
+//           ? "Assignment saved."
+//           : `Assignment created${n ? ` with ${n} variant${n === 1 ? "" : "s"}` : ""}.`,
+//         "success",
+//       );
+//       resetModal();
 //       load();
 //     } catch (err) {
-//       setError(err.response?.data?.message || "Failed to save assignment");
+//       // The form keeps everything the admin typed; nothing was saved.
+//       const message = err.response?.data?.message || "Failed to save assignment";
+//       setError(`${message}${err.response?.status >= 400 ? " Nothing was saved." : ""}`);
+//       toast(message, "error");
 //     } finally {
 //       setSaving(false);
+//       setUploadStatus("");
 //     }
 //   };
 
@@ -497,8 +696,17 @@
 //             {r.isPublished ? "Published" : "Draft"}
 //           </Badge>
 //           {isOverdue(r) && <Badge variant="danger">Overdue</Badge>}
-//           {r.file?.url && (
-//             <FileText size={14} className="text-gray-400" title="Has file" />
+//           {paperCount(r) > 0 ? (
+//             <span
+//               className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-indigo-50 text-indigo-600 border border-indigo-100"
+//               title="Paper variants — each learner gets one at random"
+//             >
+//               <FileText size={10} /> {paperCount(r)} paper{paperCount(r) === 1 ? "" : "s"}
+//             </span>
+//           ) : (
+//             r.file?.url && (
+//               <FileText size={14} className="text-gray-400" title="Has file" />
+//             )
 //           )}
 //           {r.aiGradingEnabled && (
 //             <span
@@ -533,6 +741,16 @@
 //             title="View"
 //           >
 //             <Eye size={15} className="text-indigo-600" />
+//           </button>
+//           <button
+//             onClick={(e) => {
+//               e.stopPropagation();
+//               setVariantsTarget({ _id: r._id, title: r.title, tab: "files" });
+//             }}
+//             className="p-2 rounded-lg hover:bg-violet-50"
+//             title="Paper variants"
+//           >
+//             <Files size={15} className="text-violet-500" />
 //           </button>
 //           <button
 //             onClick={(e) => {
@@ -921,71 +1139,38 @@
 //               </div>
 //             )}
 
-//             {/* File upload */}
-//             <div>
-//               <label className="block text-sm font-medium text-gray-700 mb-1.5">
-//                 Assignment File (.docx / .pdf)
-//               </label>
-//               <div
-//                 className="border-2 border-dashed border-gray-200 rounded-xl p-5 flex items-center gap-4 cursor-pointer hover:border-indigo-400 hover:bg-indigo-50/30 transition"
-//                 onClick={() => fileRef.current?.click()}
+//             {/* Variants: every PDF + answer key + AI checking prompt, saved
+//                 together with the assignment in ONE request. */}
+//             <VariantsSection
+//               variants={variants}
+//               setVariants={setVariants}
+//               isAdmin={isAdminUser}
+//               disabled={saving}
+//               loading={variantsLoading}
+//               loadError={variantsLoadError}
+//               config={variantConfig}
+//               slotDefaults={{
+//                 totalMarks: form.totalMarks === "" ? computedMarks || "" : form.totalMarks,
+//                 passingMarks: form.passingMarks,
+//                 gradingPrompt: form.aiGradingEnabled ? form.gradingPrompt : "",
+//               }}
+//               assignmentId={editTarget?._id || null}
+//               fieldErrors={variantErrors.byClient}
+//               globalErrors={variantErrors.global}
+//               toast={toast}
+//               confirm={confirm}
+//             />
+//             {editTarget && canManageLearnerPapers && (
+//               <button
+//                 type="button"
+//                 onClick={() =>
+//                   setVariantsTarget({ _id: editTarget._id, title: editTarget.title, tab: "learners" })
+//                 }
+//                 className="text-xs text-indigo-600 hover:underline flex items-center gap-1"
 //               >
-//                 <div className="p-3 bg-indigo-50 rounded-xl">
-//                   <Upload size={20} className="text-indigo-600" />
-//                 </div>
-//                 {file ? (
-//                   <div className="flex-1 flex items-center justify-between">
-//                     <div>
-//                       <p className="text-sm font-medium text-gray-800">
-//                         {file.name}
-//                       </p>
-//                       <p className="text-xs text-gray-400">
-//                         {(file.size / 1024 / 1024).toFixed(2)} MB
-//                       </p>
-//                     </div>
-//                     <button
-//                       onClick={(e) => {
-//                         e.stopPropagation();
-//                         setFile(null);
-//                       }}
-//                       className="p-1.5 hover:bg-red-50 rounded-lg"
-//                     >
-//                       <X size={14} className="text-red-400" />
-//                     </button>
-//                   </div>
-//                 ) : editTarget?.file?.url ? (
-//                   <div className="flex-1 flex items-center justify-between">
-//                     <div>
-//                       <p className="text-sm text-gray-600">
-//                         Current:{" "}
-//                         {editTarget.file.originalName || "Uploaded file"}
-//                       </p>
-//                       <p className="text-xs text-gray-400">Click to replace</p>
-//                     </div>
-//                     <a
-//                       href={editTarget.file.url}
-//                       target="_blank"
-//                       rel="noopener noreferrer"
-//                       onClick={(e) => e.stopPropagation()}
-//                       className="text-xs text-indigo-600 hover:underline flex items-center gap-1"
-//                     >
-//                       <Eye size={12} /> View
-//                     </a>
-//                   </div>
-//                 ) : (
-//                   <p className="text-sm text-gray-400">
-//                     Click to upload .docx or .pdf (max 100 MB)
-//                   </p>
-//                 )}
-//                 <input
-//                   ref={fileRef}
-//                   type="file"
-//                   accept=".docx,.doc,.pdf"
-//                   className="hidden"
-//                   onChange={(e) => setFile(e.target.files[0] || null)}
-//                 />
-//               </div>
-//             </div>
+//                 <Users size={12} /> See which learner has which paper
+//               </button>
+//             )}
 
 //             {/* Questions */}
 //             <div>
@@ -1139,16 +1324,22 @@
 //             </div>
 
 //             {/* Actions */}
-//             <div className="flex justify-end gap-3 pt-2 border-t border-gray-100">
-//               <Button variant="secondary" onClick={closeModal}>
+//             <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 pt-2 border-t border-gray-100 sticky bottom-0 bg-white pb-1">
+//               {uploadStatus && (
+//                 <p className="text-xs text-indigo-600 flex items-center gap-1.5 sm:mr-auto">
+//                   <RefreshCw size={11} className="animate-spin" /> {uploadStatus}
+//                 </p>
+//               )}
+//               {!uploadStatus && isDirty && <p className="text-xs text-amber-600 sm:mr-auto">Unsaved changes</p>}
+//               <Button variant="secondary" onClick={closeModal} disabled={saving}>
 //                 Cancel
 //               </Button>
-//               <Button onClick={handleSave} disabled={saving}>
+//               <Button onClick={handleSave} disabled={saving || variantsLoading}>
 //                 {saving
 //                   ? "Saving…"
 //                   : editTarget
-//                     ? "Save Changes"
-//                     : "Create Assignment"}
+//                     ? "Save assignment"
+//                     : "Create assignment"}
 //               </Button>
 //             </div>
 //           </div>
@@ -1268,22 +1459,44 @@
 //                 </div>
 //               )}
 
-//               {showDetail.file?.url && (
-//                 <div>
-//                   <p className="text-xs text-gray-400 mb-1.5">
-//                     Assignment File
-//                   </p>
-//                   <a
-//                     href={showDetail.file.url}
-//                     target="_blank"
-//                     rel="noopener noreferrer"
-//                     className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-50 text-indigo-700 rounded-xl text-sm hover:bg-indigo-100 transition"
+//               <div>
+//                 <p className="text-xs text-gray-400 mb-1.5">Paper Files</p>
+//                 <div className="flex flex-wrap items-center gap-2">
+//                   {showDetail.file?.url && (
+//                     <a
+//                       href={showDetail.file.url}
+//                       target="_blank"
+//                       rel="noopener noreferrer"
+//                       className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-50 text-indigo-700 rounded-xl text-sm hover:bg-indigo-100 transition"
+//                       title="Primary (first active) variant"
+//                     >
+//                       <FileText size={15} />
+//                       {showDetail.file.originalName || "Download File"}
+//                     </a>
+//                   )}
+//                   <Button
+//                     size="sm"
+//                     variant="outline"
+//                     onClick={() =>
+//                       setVariantsTarget({ _id: showDetail._id, title: showDetail.title, tab: "files" })
+//                     }
 //                   >
-//                     <FileText size={15} />
-//                     {showDetail.file.originalName || "Download File"}
-//                   </a>
+//                     <Files size={14} /> {paperCount(showDetail)} variant
+//                     {paperCount(showDetail) === 1 ? "" : "s"} · Manage
+//                   </Button>
+//                   {canManageLearnerPapers && (
+//                     <Button
+//                       size="sm"
+//                       variant="ghost"
+//                       onClick={() =>
+//                         setVariantsTarget({ _id: showDetail._id, title: showDetail.title, tab: "learners" })
+//                       }
+//                     >
+//                       <Users size={14} /> Learner assignments
+//                     </Button>
+//                   )}
 //                 </div>
-//               )}
+//               </div>
 
 //               {showDetail.questions?.length > 0 && (
 //                 <div>
@@ -1374,6 +1587,19 @@
 //             </div>
 //           )}
 //         </Modal>
+
+//         {/* ── Paper variants manager (multi-PDF + learner assignment) ───── */}
+//         <PaperVariantsModal
+//           open={!!variantsTarget}
+//           onClose={() => setVariantsTarget(null)}
+//           assignmentId={variantsTarget?._id}
+//           title={variantsTarget?.title}
+//           initialTab={canManageLearnerPapers ? variantsTarget?.tab || "files" : "files"}
+//           canManageLearners={canManageLearnerPapers}
+//           onChanged={load}
+//         />
+//         {confirmDialog}
+//         <Toasts toasts={toasts} onDismiss={dismissToast} />
 //       </div>
 //     </AdminLayout>
 //   );
@@ -1382,14 +1608,7 @@
 
 
 
-
-
-
-
-
-
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAdminAuth } from "../../contexts/AdminAuthContext";
 import AdminLayout from "../../components/layout/AdminLayout";
@@ -1412,11 +1631,13 @@ import {
   togglePublish,
 } from "../../services/assignmentService";
 import { getCourses } from "../../services/courseService";
-import { uploadSlotFiles } from "../../services/paperAssignmentService";
-import PaperVariantsModal, {
-  PdfDropZone,
-  validatePaperFiles,
-} from "../../components/papers/PaperVariantsModal";
+import { getVariantConfig, getSlotVariants } from "../../services/paperAssignmentService";
+import PaperVariantsModal from "../../components/papers/PaperVariantsModal";
+import VariantsSection, {
+  variantsFromServer,
+  serializeVariants,
+} from "../../components/papers/VariantsSection";
+import { useToasts, Toasts, useConfirm, errMsg } from "../../components/papers/paperUi";
 import {
   Plus,
   ClipboardList,
@@ -1511,9 +1732,17 @@ const emptyQuestion = {
   rubric: "",
 };
 
-// Defaults for client-side checks in the create/edit form (the server
-// enforces the real limits and the variants manager reads them from the API).
-const PAPER_FORM_LIMITS = { maxFiles: 10, maxFileMb: 4 };
+// Fallback limits until GET /paper-assignments/variant-config answers (the
+// server enforces the real limits).
+const PAPER_FORM_LIMITS = { maxFiles: 10, maxFileMb: 4, maxRequestMb: 4.4, testPdfMaxMb: 7 };
+
+// Comparable snapshot of the form for the unsaved-changes warning.
+const formSnapshot = (form, questions, variants) =>
+  JSON.stringify({
+    form,
+    questions,
+    variants: variants.map(({ open, file, ...v }) => ({ ...v, file: file ? `${file.name}:${file.size}` : null })),
+  });
 
 const paperCount = (a) => (a?.files || []).filter((f) => !f.isDeleted).length;
 
@@ -1537,17 +1766,43 @@ export default function Assignments() {
 
   const [form, setForm] = useState(emptyForm);
   const [questions, setQuestions] = useState([]);
-  // New PDF paper variants picked in the create/edit form. They are uploaded
-  // one by one AFTER the assignment is saved (see handleSave).
-  const [newFiles, setNewFiles] = useState([]);
-  const [fileErrors, setFileErrors] = useState([]);
+  // Variants section: every PDF + key + AI prompt, saved WITH the assignment
+  // in one request (see handleSave).
+  const [variants, setVariants] = useState([]);
+  const [variantsLoading, setVariantsLoading] = useState(false);
+  const [variantsLoadError, setVariantsLoadError] = useState("");
+  const [variantConfig, setVariantConfig] = useState({ defaultPrompt: "", limits: PAPER_FORM_LIMITS });
+  const [variantErrors, setVariantErrors] = useState({ byClient: {}, global: [] });
   const [uploadStatus, setUploadStatus] = useState("");
+  const savedSnapshot = useRef("");
+  const { toasts, push: toast, dismiss: dismissToast } = useToasts();
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  const isAdminUser = ["admin", "super_admin"].includes(authUser?.role);
   // { _id, title, tab } — slot whose paper variants are being managed
   const [variantsTarget, setVariantsTarget] = useState(null);
 
   useEffect(() => {
     load();
+    getVariantConfig()
+      .then((c) => c && setVariantConfig({ defaultPrompt: c.defaultPrompt || "", limits: { ...PAPER_FORM_LIMITS, ...(c.limits || {}) } }))
+      .catch(() => {});
   }, []);
+
+  const isDirty = useMemo(
+    () => showCreate && savedSnapshot.current !== "" && formSnapshot(form, questions, variants) !== savedSnapshot.current,
+    [showCreate, form, questions, variants],
+  );
+
+  // Browser-level unsaved-changes warning (tab close / reload).
+  useEffect(() => {
+    if (!isDirty) return undefined;
+    const onUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, [isDirty]);
 
   const load = async () => {
     setLoading(true);
@@ -1567,15 +1822,34 @@ export default function Assignments() {
   const openCreate = () => {
     setForm(emptyForm);
     setQuestions([]);
-    setNewFiles([]);
-    setFileErrors([]);
+    setVariants([]);
+    setVariantsLoadError("");
+    setVariantErrors({ byClient: {}, global: [] });
     setEditTarget(null);
     setError("");
+    savedSnapshot.current = formSnapshot(emptyForm, [], []);
     setShowCreate(true);
   };
 
-  const openEdit = (a) => {
-    setForm({
+  const loadVariantsFor = useCallback(async (a) => {
+    setVariantsLoading(true);
+    setVariantsLoadError("");
+    try {
+      const data = await getSlotVariants(a._id);
+      const rows = variantsFromServer(data?.variants || []);
+      setVariants(rows);
+      return rows;
+    } catch (err) {
+      setVariantsLoadError(errMsg(err, "Could not load the variants of this assignment."));
+      setVariants([]);
+      return [];
+    } finally {
+      setVariantsLoading(false);
+    }
+  }, []);
+
+  const openEdit = async (a) => {
+    const editForm = {
       title: a.title || "",
       description: a.description || "",
       courseId: a.courseId?._id || a.courseId || "",
@@ -1596,32 +1870,51 @@ export default function Assignments() {
       aiGradingEnabled: a.aiGradingEnabled || false,
       preventBlankSubmission: a.preventBlankSubmission ?? true,
       unlimitedRetriesForBlank: a.unlimitedRetriesForBlank ?? true,
-    });
-    setQuestions(
-      (a.questions || []).map((q) => ({
-        type: q.type || "short_answer",
-        prompt: q.prompt || "",
-        marks: q.marks ?? 5,
-        options: q.options || [],
-        correctAnswer: q.correctAnswer || "",
-        correctAnswers: q.correctAnswers || [],
-        rubric: q.rubric || "",
-      })),
-    );
-    setNewFiles([]);
-    setFileErrors([]);
+    };
+    const editQuestions = (a.questions || []).map((q) => ({
+      type: q.type || "short_answer",
+      prompt: q.prompt || "",
+      marks: q.marks ?? 5,
+      options: q.options || [],
+      correctAnswer: q.correctAnswer || "",
+      correctAnswers: q.correctAnswers || [],
+      rubric: q.rubric || "",
+    }));
+    setForm(editForm);
+    setQuestions(editQuestions);
+    setVariants([]);
+    setVariantErrors({ byClient: {}, global: [] });
     setEditTarget(a);
     setShowCreate(true);
     setError("");
+    savedSnapshot.current = "";
+    const rows = await loadVariantsFor(a);
+    savedSnapshot.current = formSnapshot(editForm, editQuestions, rows);
   };
 
-  const closeModal = () => {
+  const resetModal = () => {
     setShowCreate(false);
     setEditTarget(null);
-    setNewFiles([]);
-    setFileErrors([]);
+    setVariants([]);
+    setVariantErrors({ byClient: {}, global: [] });
     setQuestions([]);
     setError("");
+    savedSnapshot.current = "";
+  };
+
+  const closeModal = async () => {
+    if (saving) return;
+    if (
+      isDirty &&
+      !(await confirm({
+        title: "Discard unsaved changes?",
+        message: "You have unsaved changes in this assignment (including its variants). Close without saving?",
+        confirmLabel: "Discard changes",
+        danger: true,
+      }))
+    )
+      return;
+    resetModal();
   };
 
   // ── Question helpers ───────────────────────────────────────────────────────
@@ -1748,8 +2041,29 @@ export default function Assignments() {
       }
     }
 
-    if (form.aiGradingEnabled && !form.gradingPrompt.trim()) {
+    // Variant papers have their own AI checking prompt (with fallbacks), so
+    // the slot prompt is only required for the classic AI grading flow.
+    if (form.aiGradingEnabled && !form.gradingPrompt.trim() && !variants.some((v) => !v.remove)) {
       return "Add grading instructions for the AI grader, or turn AI grading off";
+    }
+
+    // Single-file assignments need nothing but the PDF (key, prompt and
+    // marks are optional). Variants need unique labels; the server enforces
+    // the one remaining rule (an Active variant needs an answer key).
+    const liveVariants = variants.filter((v) => !v.remove);
+    const labels = new Set();
+    for (const v of liveVariants) {
+      if (liveVariants.length > 1) {
+        const label = v.label.trim().toLowerCase();
+        if (!label) return "Every variant needs a label";
+        if (labels.has(label)) return `Two variants are both labelled "${v.label.trim()}"`;
+        labels.add(label);
+      }
+      if (!v.file && !v.existingFile) return liveVariants.length > 1 ? `"${v.label}" needs a PDF` : "Choose the paper PDF";
+    }
+    const newBytes = liveVariants.reduce((sum, v) => sum + (v.file ? v.file.size : 0), 0);
+    if (newBytes > variantConfig.limits.maxRequestMb * 1024 * 1024) {
+      return `The new variant PDFs are too large for one save (${(newBytes / 1024 / 1024).toFixed(1)} MB of ${variantConfig.limits.maxRequestMb} MB). Save with fewer new PDFs, then add the rest by editing.`;
     }
 
     return "";
@@ -1757,86 +2071,140 @@ export default function Assignments() {
 
   // ── save ───────────────────────────────────────────────────────────────────
 
+  // Map server problems ({ index, field, message }) back onto variant cards.
+  const applyVariantProblems = (problems, indexToClientId) => {
+    const byClient = {};
+    const global = [];
+    for (const p of problems || []) {
+      const clientId = indexToClientId[p.index];
+      if (clientId) byClient[clientId] = { ...(byClient[clientId] || {}), [p.field]: p.message };
+      else global.push(p.message);
+    }
+    setVariantErrors({ byClient, global });
+    // Open the cards that have errors so the admin sees them.
+    setVariants((rows) => rows.map((r) => (byClient[r.clientId] ? { ...r, open: true } : r)));
+  };
+
+  const buildFormData = (variantPayload, extra = {}) => {
+    const fd = new FormData();
+    fd.append("title", form.title.trim());
+    fd.append("description", form.description.trim());
+    fd.append("courseId", form.courseId);
+    if (form.dueDate) fd.append("dueDate", form.dueDate);
+    if (form.totalMarks !== "") fd.append("totalMarks", form.totalMarks);
+    fd.append("isPublished", form.isPublished);
+    if (questions.length > 0) fd.append("questions", JSON.stringify(questions));
+
+    // Assessment configuration
+    fd.append("assessmentType", form.assessmentType || "general");
+    fd.append("instructions", form.instructions || "");
+    if (form.passingMarks !== "") fd.append("passingMarks", form.passingMarks);
+    fd.append("maxAttempts", form.maxAttempts || 1);
+    fd.append("allowResubmission", form.allowResubmission);
+    fd.append("maxResubmissions", form.maxResubmissions ?? 3);
+    fd.append("requireAdminApproval", form.requireAdminApproval);
+    fd.append("showCorrectAnswers", form.showCorrectAnswers);
+    fd.append("gradingPrompt", form.gradingPrompt || "");
+    fd.append("answerKey", form.answerKey || "");
+    fd.append("useAnswerKeyForGrading", form.useAnswerKeyForGrading);
+    fd.append("aiGradingEnabled", form.aiGradingEnabled);
+
+    // Submission integrity
+    fd.append("preventBlankSubmission", form.preventBlankSubmission);
+    fd.append("unlimitedRetriesForBlank", form.unlimitedRetriesForBlank);
+
+    // Variants: ONE request with every PDF + key + prompt. The server
+    // validates everything first and saves all-or-nothing.
+    if (variantPayload.json.length) {
+      fd.append("variants", JSON.stringify(variantPayload.json));
+      variantPayload.files.forEach((f) => fd.append("variantFiles", f, f.name));
+    }
+    if (extra.confirmWarnings) fd.append("confirmWarnings", "true");
+    if (extra.confirmReplace) fd.append("confirmReplace", "true");
+    return fd;
+  };
+
   const handleSave = async () => {
     setError("");
+    setVariantErrors({ byClient: {}, global: [] });
     const validationError = validate();
     if (validationError) return setError(validationError);
 
+    const variantPayload = serializeVariants(variants, { isAdmin: isAdminUser });
+    const hasUploads = variantPayload.files.length > 0;
+    const extra = {};
     setSaving(true);
     try {
-      const fd = new FormData();
-      fd.append("title", form.title.trim());
-      fd.append("description", form.description.trim());
-      fd.append("courseId", form.courseId);
-      if (form.dueDate) fd.append("dueDate", form.dueDate);
-      if (form.totalMarks !== "") fd.append("totalMarks", form.totalMarks);
-      fd.append("isPublished", form.isPublished);
-      if (questions.length > 0)
-        fd.append("questions", JSON.stringify(questions));
-      // (paper files are uploaded separately after saving — see below)
-
-      // Assessment configuration
-      fd.append("assessmentType", form.assessmentType || "general");
-      fd.append("instructions", form.instructions || "");
-      if (form.passingMarks !== "") fd.append("passingMarks", form.passingMarks);
-      fd.append("maxAttempts", form.maxAttempts || 1);
-      fd.append("allowResubmission", form.allowResubmission);
-      fd.append("maxResubmissions", form.maxResubmissions ?? 3);
-      fd.append("requireAdminApproval", form.requireAdminApproval);
-      fd.append("showCorrectAnswers", form.showCorrectAnswers);
-      fd.append("gradingPrompt", form.gradingPrompt || "");
-      fd.append("answerKey", form.answerKey || "");
-      fd.append("useAnswerKeyForGrading", form.useAnswerKeyForGrading);
-      fd.append("aiGradingEnabled", form.aiGradingEnabled);
-
-      // Submission integrity
-      fd.append("preventBlankSubmission", form.preventBlankSubmission);
-      fd.append("unlimitedRetriesForBlank", form.unlimitedRetriesForBlank);
-
-      const saved = editTarget
-        ? await updateAssignment(editTarget._id, fd)
-        : await createAssignment(fd);
-      const slotId = saved?._id || editTarget?._id;
-
-      // Upload each new paper variant in its own request so one bad file
-      // doesn't block the others (the server rolls back a failed file).
-      const failed = [];
-      for (let i = 0; i < newFiles.length; i += 1) {
-        const f = newFiles[i];
-        setUploadStatus(`Uploading paper ${i + 1} of ${newFiles.length}: ${f.name}`);
+      // Retries only after the admin confirms warnings / PDF replacement.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        setUploadStatus(hasUploads ? "Uploading 0%…" : "Saving…");
+        const options = hasUploads
+          ? {
+              onUploadProgress: (e) => {
+                if (!e.total) return;
+                const pct = Math.round((e.loaded / e.total) * 100);
+                setUploadStatus(pct < 100 ? `Uploading ${pct}%…` : "Checking and saving all variants…");
+              },
+            }
+          : {};
         try {
-          await uploadSlotFiles(slotId, [f]);
+          const fd = buildFormData(variantPayload, extra);
+          if (editTarget) await updateAssignment(editTarget._id, fd, options);
+          else await createAssignment(fd, options);
+          break;
         } catch (err) {
-          failed.push(`${f.name} — ${err.response?.data?.message || "upload failed"}`);
+          const status = err.response?.status;
+          const details = err.response?.data?.details;
+          if (status === 422 && details?.needsConfirmation && !extra.confirmWarnings) {
+            const ok = await confirm({
+              title: "Please check",
+              message: [
+                ...details.warnings.map((w) => `${w.label}: ${w.warnings.join(" · ")}`),
+                "Save anyway?",
+              ],
+              confirmLabel: "Save anyway",
+            });
+            if (!ok) return setError("Not saved. Adjust the marks or confirm to save.");
+            extra.confirmWarnings = true;
+            continue;
+          }
+          if (status === 409 && details?.needsReplaceConfirmation && !extra.confirmReplace) {
+            const ok = await confirm({
+              title: "Replace a PDF learners already have?",
+              message: [
+                ...details.replace.map((r) => `"${r.label}" is assigned to ${r.assignedCount} learner(s).`),
+                "They will see the new PDF from now on. Their existing submissions and grades are not changed.",
+              ],
+              confirmLabel: "Replace PDF",
+              danger: true,
+            });
+            if (!ok) return setError("Not saved. Undo the PDF replacement or confirm it.");
+            extra.confirmReplace = true;
+            continue;
+          }
+          if (details?.variants) applyVariantProblems(details.variants, variantPayload.indexToClientId);
+          throw err;
         }
       }
-      setUploadStatus("");
 
-      closeModal();
+      const n = variantPayload.json.filter((v) => !v.remove).length;
+      toast(
+        editTarget
+          ? "Assignment saved."
+          : `Assignment created${n === 1 ? " with its paper file" : n ? ` with ${n} variants` : ""}.`,
+        "success",
+      );
+      resetModal();
       load();
-      if (failed.length) {
-        setError(
-          `Assignment saved, but ${failed.length} paper file(s) could not be uploaded: ${failed.join(
-            "; ",
-          )}. Use "Paper variants" to retry.`,
-        );
-      }
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to save assignment");
+      // The form keeps everything the admin typed; nothing was saved.
+      const message = err.response?.data?.message || "Failed to save assignment";
+      setError(`${message}${err.response?.status >= 400 ? " Nothing was saved." : ""}`);
+      toast(message, "error");
     } finally {
       setSaving(false);
       setUploadStatus("");
     }
-  };
-
-  const addFormFiles = (list) => {
-    const existing = editTarget ? paperCount(editTarget) : 0;
-    const { accepted, errors } = validatePaperFiles(list, {
-      maxFileMb: PAPER_FORM_LIMITS.maxFileMb,
-      remaining: PAPER_FORM_LIMITS.maxFiles - existing - newFiles.length,
-    });
-    setFileErrors(errors);
-    if (accepted.length) setNewFiles((prev) => [...prev, ...accepted]);
   };
 
   const handleDelete = async (id) => {
@@ -1943,7 +2311,7 @@ export default function Assignments() {
           {paperCount(r) > 0 ? (
             <span
               className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-indigo-50 text-indigo-600 border border-indigo-100"
-              title="Paper variants — each learner gets one at random"
+              title={paperCount(r) === 1 ? "Single paper file — every learner gets it" : "Paper variants — each learner gets one at random"}
             >
               <FileText size={10} /> {paperCount(r)} paper{paperCount(r) === 1 ? "" : "s"}
             </span>
@@ -2383,70 +2751,41 @@ export default function Assignments() {
               </div>
             )}
 
-            {/* Paper variants (multiple PDFs — each learner gets one) */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-sm font-medium text-gray-700">
-                  Paper Files (PDF variants)
-                </label>
-                {editTarget && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setVariantsTarget({ _id: editTarget._id, title: editTarget.title, tab: "files" })
-                    }
-                    className="text-xs text-indigo-600 hover:underline flex items-center gap-1"
-                  >
-                    <Files size={12} /> Manage existing ({paperCount(editTarget)})
-                  </button>
-                )}
-              </div>
-              <p className="text-xs text-gray-400 mb-2">
-                Upload one or more PDF versions of this paper. Every enrolled learner is
-                automatically given one of them at random and only ever sees that one.
-                {editTarget && " New files are added to the existing ones."}
-              </p>
-              <PdfDropZone
-                onFiles={addFormFiles}
-                disabled={saving}
-                hint={`PDF only · max ${PAPER_FORM_LIMITS.maxFileMb} MB each · up to ${PAPER_FORM_LIMITS.maxFiles} per slot`}
-              />
-              {fileErrors.length > 0 && (
-                <div className="mt-2 text-xs text-red-600 space-y-0.5">
-                  {fileErrors.map((e, i) => (
-                    <p key={i} className="flex items-start gap-1">
-                      <AlertTriangle size={11} className="mt-0.5 flex-shrink-0" /> {e}
-                    </p>
-                  ))}
-                </div>
-              )}
-              {newFiles.length > 0 && (
-                <div className="mt-2 border rounded-xl divide-y">
-                  {newFiles.map((f, i) => (
-                    <div key={`${f.name}-${i}`} className="flex items-center gap-3 px-3 py-2 text-sm">
-                      <FileText size={14} className="text-gray-400" />
-                      <span className="flex-1 truncate text-gray-700">{f.name}</span>
-                      <span className="text-xs text-gray-400">
-                        {(f.size / 1024 / 1024).toFixed(2)} MB
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setNewFiles((prev) => prev.filter((_, idx) => idx !== i))}
-                        className="p-1 hover:bg-red-50 rounded-lg"
-                        title="Remove"
-                      >
-                        <X size={13} className="text-red-400" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {uploadStatus && (
-                <p className="mt-2 text-xs text-indigo-600 flex items-center gap-1.5">
-                  <RefreshCw size={11} className="animate-spin" /> {uploadStatus}
-                </p>
-              )}
-            </div>
+            {/* Variants: every PDF + answer key + AI checking prompt, saved
+                together with the assignment in ONE request. */}
+            <VariantsSection
+              variants={variants}
+              setVariants={setVariants}
+              isAdmin={isAdminUser}
+              disabled={saving}
+              loading={variantsLoading}
+              loadError={variantsLoadError}
+              config={variantConfig}
+              slotDefaults={{
+                totalMarks: form.totalMarks === "" ? computedMarks || "" : form.totalMarks,
+                passingMarks: form.passingMarks,
+                // Saved values are what the server falls back to (a single-file
+                // paper also falls back to the assignment's answer key).
+                gradingPrompt: form.gradingPrompt || "",
+                answerKey: form.answerKey || "",
+              }}
+              assignmentId={editTarget?._id || null}
+              fieldErrors={variantErrors.byClient}
+              globalErrors={variantErrors.global}
+              toast={toast}
+              confirm={confirm}
+            />
+            {editTarget && canManageLearnerPapers && (
+              <button
+                type="button"
+                onClick={() =>
+                  setVariantsTarget({ _id: editTarget._id, title: editTarget.title, tab: "learners" })
+                }
+                className="text-xs text-indigo-600 hover:underline flex items-center gap-1"
+              >
+                <Users size={12} /> See which learner has which paper
+              </button>
+            )}
 
             {/* Questions */}
             <div>
@@ -2600,16 +2939,22 @@ export default function Assignments() {
             </div>
 
             {/* Actions */}
-            <div className="flex justify-end gap-3 pt-2 border-t border-gray-100">
-              <Button variant="secondary" onClick={closeModal}>
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 pt-2 border-t border-gray-100 sticky bottom-0 bg-white pb-1">
+              {uploadStatus && (
+                <p className="text-xs text-indigo-600 flex items-center gap-1.5 sm:mr-auto">
+                  <RefreshCw size={11} className="animate-spin" /> {uploadStatus}
+                </p>
+              )}
+              {!uploadStatus && isDirty && <p className="text-xs text-amber-600 sm:mr-auto">Unsaved changes</p>}
+              <Button variant="secondary" onClick={closeModal} disabled={saving}>
                 Cancel
               </Button>
-              <Button onClick={handleSave} disabled={saving}>
+              <Button onClick={handleSave} disabled={saving || variantsLoading}>
                 {saving
                   ? "Saving…"
                   : editTarget
-                    ? "Save Changes"
-                    : "Create Assignment"}
+                    ? "Save assignment"
+                    : "Create assignment"}
               </Button>
             </div>
           </div>
@@ -2751,8 +3096,8 @@ export default function Assignments() {
                       setVariantsTarget({ _id: showDetail._id, title: showDetail.title, tab: "files" })
                     }
                   >
-                    <Files size={14} /> {paperCount(showDetail)} variant
-                    {paperCount(showDetail) === 1 ? "" : "s"} · Manage
+                    <Files size={14} />{" "}
+                    {paperCount(showDetail) === 1 ? "Paper file" : `${paperCount(showDetail)} variants`} · Manage
                   </Button>
                   {canManageLearnerPapers && (
                     <Button
@@ -2868,6 +3213,8 @@ export default function Assignments() {
           canManageLearners={canManageLearnerPapers}
           onChanged={load}
         />
+        {confirmDialog}
+        <Toasts toasts={toasts} onDismiss={dismissToast} />
       </div>
     </AdminLayout>
   );

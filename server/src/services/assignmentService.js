@@ -1,7 +1,6 @@
 
 
 
-
 // /**
 //  * Assignment Service
 //  * All business logic for assignments — keeps controllers thin.
@@ -25,7 +24,15 @@
 //   applyLearnerPaperViewOne,
 //   cleanupPaperAssignmentsForSlot,
 //   allSlotPublicIds,
+//   loadSlotForVariantEdit,
 // } from "./paperAssignmentService.js";
+// import {
+//   parseVariantsField,
+//   prepareVariantBatch,
+//   executeVariantBatch,
+//   finalizeVariantBatch,
+// } from "./variantBatchService.js";
+// import mongoose from "mongoose";
 
 // // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -73,6 +80,12 @@
 //   useAnswerKeyForGrading,
 //   aiGradingEnabled,
 //   status,
+//   // ✅ One-request variants (create form "Variants" section)
+//   variants,
+//   variantFiles = [],
+//   confirmWarnings,
+//   confirmReplace,
+//   actor,
 // }) => {
 //   if (!title || !courseId) {
 //     throw new ApiError(400, "title and courseId are required");
@@ -80,6 +93,29 @@
 
 //   const course = await Course.findById(courseId);
 //   if (!course) throw new ApiError(404, "Course not found");
+
+//   // Validate ALL variants (files, keys, prompts, totals, activation) before
+//   // anything is written, using the slot values this save will create.
+//   const variantInput = parseVariantsField(variants);
+//   const plannedTotal =
+//     totalMarks != null && totalMarks !== ""
+//       ? Number(totalMarks)
+//       : (Array.isArray(questions) ? questions : []).reduce((sum, q) => sum + (Number(q?.marks) || 0), 0);
+//   const isAdminActor = ["admin", "super_admin"].includes(actor?.role);
+//   const variantPlan = variantInput?.length
+//     ? await prepareVariantBatch(
+//         null,
+//         {
+//           totalMarks: plannedTotal,
+//           passingMarks: passingMarks !== undefined ? Number(passingMarks) || 0 : 0,
+//           gradingPrompt: isAdminActor ? gradingPrompt || "" : "",
+//         },
+//         variantInput,
+//         variantFiles,
+//         actor || { _id: createdBy },
+//         { confirmWarnings: confirmWarnings === true || confirmWarnings === "true", confirmReplace: confirmReplace === true || confirmReplace === "true" },
+//       )
+//     : null;
 
 //   // ✅ Multi-variant papers: an attached file becomes the slot's first PDF
 //   // variant. Validate BEFORE creating anything so a bad file never leaves
@@ -94,6 +130,19 @@
 //   let questionDocs = [];
 //   if (Array.isArray(questions) && questions.length > 0) {
 //     questionDocs = await Question.insertMany(questions);
+//   }
+
+//   // Upload every variant PDF + create grading versions (rolled back below
+//   // if the assignment itself cannot be created).
+//   const assignmentId = new mongoose.Types.ObjectId();
+//   let variantBatch = null;
+//   if (variantPlan) {
+//     try {
+//       variantBatch = await executeVariantBatch(assignmentId, null, variantPlan, actor || { _id: createdBy });
+//     } catch (err) {
+//       if (questionDocs.length) await Question.deleteMany({ _id: { $in: questionDocs.map((q) => q._id) } });
+//       throw err;
+//     }
 //   }
 
 //   const calculatedTotalMarks =
@@ -117,7 +166,10 @@
 //     resolvedStatus = resolvedIsPublished ? "published" : "draft";
 //   }
 
-//   const assignment = await Assignment.create({
+//   let assignment;
+//   try {
+//   assignment = await Assignment.create({
+//     _id: assignmentId,
 //     title,
 //     description,
 //     courseId,
@@ -141,7 +193,16 @@
 //     ...(answerKey !== undefined && { answerKey }),
 //     ...(useAnswerKeyForGrading !== undefined && { useAnswerKeyForGrading: toBool(useAnswerKeyForGrading) }),
 //     ...(aiGradingEnabled !== undefined && { aiGradingEnabled: toBool(aiGradingEnabled) }),
+//     ...(variantBatch && { files: variantBatch.files }),
 //   });
+//   } catch (err) {
+//     // Nothing may stay behind: uploaded PDFs, grading versions, questions.
+//     if (variantBatch) await variantBatch.rollback();
+//     if (questionDocs.length) await Question.deleteMany({ _id: { $in: questionDocs.map((q) => q._id) } });
+//     throw err;
+//   }
+
+//   if (variantBatch) await finalizeVariantBatch(assignment._id, assignment.title, variantBatch.summary, actor || { _id: createdBy });
 
 //   if (formFile) {
 //     try {
@@ -194,7 +255,8 @@
 //   const skip = (Number(page) - 1) * Number(limit);
 //   const [assignments, total] = await Promise.all([
 //     Assignment.find(filter)
-//       .populate("questions")
+//       .select(["admin", "super_admin"].includes(user.role) ? "+answerKey +gradingPrompt" : "-answerKey -gradingPrompt")
+//       .populate("questions", user.role === "student" ? "prompt type marks options" : undefined)
 //       .populate("courseId", "title")
 //       .populate("createdBy", "name")
 //       .sort({ createdAt: -1 })
@@ -221,7 +283,8 @@
 
 // export const getAssignmentByIdService = async (id, user) => {
 //   const assignment = await Assignment.findById(id)
-//     .populate("questions")
+//     .select(["admin", "super_admin"].includes(user.role) ? "+answerKey +gradingPrompt" : "-answerKey -gradingPrompt")
+//     .populate("questions", user.role === "student" ? "prompt type marks options" : undefined)
 //     .populate("courseId", "title description")
 //     .populate("createdBy", "name email");
 
@@ -270,10 +333,20 @@
 //     useAnswerKeyForGrading,
 //     aiGradingEnabled,
 //     status,
+//     // ✅ One-request variants (edit form "Variants" section)
+//     variants,
+//     variantFiles = [],
+//     confirmWarnings,
+//     confirmReplace,
 //   },
 //   user
 // ) => {
-//   const assignment = await Assignment.findById(id);
+//   const variantInput = parseVariantsField(variants);
+//   // Converts a legacy single file into files[] (pinning its learners) before
+//   // variants are edited, and enforces tutor ownership.
+//   if (variantInput) await loadSlotForVariantEdit(id, user);
+
+//   const assignment = await Assignment.findById(id).select("+gradingPrompt");
 //   if (!assignment) throw new ApiError(404, "Assignment not found");
 
 //   if (
@@ -281,6 +354,33 @@
 //     assignment.createdBy.toString() !== user._id.toString()
 //   ) {
 //     throw new ApiError(403, "You can only edit your own assignments");
+//   }
+
+//   // Validate + upload ALL variant changes before any field is saved.
+//   let variantBatch = null;
+//   if (variantInput?.length || (variantFiles || []).length) {
+//     const isAdminUser = ["admin", "super_admin"].includes(user.role);
+//     const plannedTotal = Array.isArray(questions)
+//       ? totalMarks != null && totalMarks !== ""
+//         ? Number(totalMarks)
+//         : questions.reduce((sum, q) => sum + (Number(q?.marks) || 0), 0)
+//       : totalMarks !== undefined
+//         ? Number(totalMarks)
+//         : assignment.totalMarks;
+//     const slotLean = assignment.toObject();
+//     const plan = await prepareVariantBatch(
+//       slotLean,
+//       {
+//         totalMarks: plannedTotal,
+//         passingMarks: passingMarks !== undefined ? Number(passingMarks) || 0 : assignment.passingMarks,
+//         gradingPrompt: isAdminUser && gradingPrompt !== undefined ? gradingPrompt : assignment.gradingPrompt || "",
+//       },
+//       variantInput || [],
+//       variantFiles,
+//       user,
+//       { confirmWarnings: confirmWarnings === true || confirmWarnings === "true", confirmReplace: confirmReplace === true || confirmReplace === "true" },
+//     );
+//     variantBatch = await executeVariantBatch(assignment._id, slotLean, plan, user);
 //   }
 
 //   if (title !== undefined) assignment.title = title;
@@ -311,8 +411,10 @@
 //   if (maxResubmissions !== undefined) assignment.maxResubmissions = Number(maxResubmissions) || 0;
 //   if (requireAdminApproval !== undefined) assignment.requireAdminApproval = toBool(requireAdminApproval);
 //   if (showCorrectAnswers !== undefined) assignment.showCorrectAnswers = toBool(showCorrectAnswers);
-//   if (gradingPrompt !== undefined) assignment.gradingPrompt = gradingPrompt;
-//   if (answerKey !== undefined) assignment.answerKey = answerKey;
+//   if (["admin", "super_admin"].includes(user.role)) {
+//     if (gradingPrompt !== undefined) assignment.gradingPrompt = gradingPrompt;
+//     if (answerKey !== undefined) assignment.answerKey = answerKey;
+//   }
 //   if (useAnswerKeyForGrading !== undefined) assignment.useAnswerKeyForGrading = toBool(useAnswerKeyForGrading);
 //   if (aiGradingEnabled !== undefined) assignment.aiGradingEnabled = toBool(aiGradingEnabled);
 
@@ -342,7 +444,22 @@
 //       : null;
 //   if (formFile) validatePdfUpload(formFile);
 
-//   await assignment.save();
+//   if (variantBatch) {
+//     assignment.files = variantBatch.files;
+//     // Fail (instead of overwriting) if someone else changed the assignment
+//     // since it was loaded — e.g. toggled a variant in another tab.
+//     assignment.$where = { updatedAt: assignment.updatedAt };
+//   }
+//   try {
+//     await assignment.save();
+//   } catch (err) {
+//     if (variantBatch) await variantBatch.rollback();
+//     if (err?.name === "DocumentNotFoundError") {
+//       throw new ApiError(409, "This assignment was changed by someone else while you were editing. Your changes were not saved; reload and try again.");
+//     }
+//     throw err;
+//   }
+//   if (variantBatch) await finalizeVariantBatch(assignment._id, assignment.title, variantBatch.summary, user);
 
 //   if (formFile) {
 //     await addVariantFromAssignmentForm(assignment._id, formFile, user);
@@ -367,6 +484,7 @@
 //     throw new ApiError(403, "You can only delete your own assignments");
 //   }
 
+//   if (assignment.files?.length && await Submission.exists({ assignmentId: id })) throw new ApiError(409, "Archive this slot instead; it has historical variant submissions");
 //   if (assignment.questions.length > 0) {
 //     await Question.deleteMany({ _id: { $in: assignment.questions } });
 //   }
@@ -415,6 +533,9 @@
 
 
 
+
+
+
 /**
  * Assignment Service
  * All business logic for assignments — keeps controllers thin.
@@ -438,7 +559,16 @@ import {
   applyLearnerPaperViewOne,
   cleanupPaperAssignmentsForSlot,
   allSlotPublicIds,
+  loadSlotForVariantEdit,
 } from "./paperAssignmentService.js";
+import {
+  parseVariantsField,
+  prepareVariantBatch,
+  executeVariantBatch,
+  finalizeVariantBatch,
+} from "./variantBatchService.js";
+import { releaseAwaitingForSlot } from "./variantGradingService.js";
+import mongoose from "mongoose";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -486,6 +616,12 @@ export const createAssignmentService = async ({
   useAnswerKeyForGrading,
   aiGradingEnabled,
   status,
+  // ✅ One-request variants (create form "Variants" section)
+  variants,
+  variantFiles = [],
+  confirmWarnings,
+  confirmReplace,
+  actor,
 }) => {
   if (!title || !courseId) {
     throw new ApiError(400, "title and courseId are required");
@@ -493,6 +629,29 @@ export const createAssignmentService = async ({
 
   const course = await Course.findById(courseId);
   if (!course) throw new ApiError(404, "Course not found");
+
+  // Validate ALL variants (files, keys, prompts, totals, activation) before
+  // anything is written, using the slot values this save will create.
+  const variantInput = parseVariantsField(variants);
+  const plannedTotal =
+    totalMarks != null && totalMarks !== ""
+      ? Number(totalMarks)
+      : (Array.isArray(questions) ? questions : []).reduce((sum, q) => sum + (Number(q?.marks) || 0), 0);
+  const isAdminActor = ["admin", "super_admin"].includes(actor?.role);
+  const variantPlan = variantInput?.length
+    ? await prepareVariantBatch(
+        null,
+        {
+          totalMarks: plannedTotal,
+          passingMarks: passingMarks !== undefined ? Number(passingMarks) || 0 : 0,
+          gradingPrompt: isAdminActor ? gradingPrompt || "" : "",
+        },
+        variantInput,
+        variantFiles,
+        actor || { _id: createdBy },
+        { confirmWarnings: confirmWarnings === true || confirmWarnings === "true", confirmReplace: confirmReplace === true || confirmReplace === "true" },
+      )
+    : null;
 
   // ✅ Multi-variant papers: an attached file becomes the slot's first PDF
   // variant. Validate BEFORE creating anything so a bad file never leaves
@@ -507,6 +666,19 @@ export const createAssignmentService = async ({
   let questionDocs = [];
   if (Array.isArray(questions) && questions.length > 0) {
     questionDocs = await Question.insertMany(questions);
+  }
+
+  // Upload every variant PDF + create grading versions (rolled back below
+  // if the assignment itself cannot be created).
+  const assignmentId = new mongoose.Types.ObjectId();
+  let variantBatch = null;
+  if (variantPlan) {
+    try {
+      variantBatch = await executeVariantBatch(assignmentId, null, variantPlan, actor || { _id: createdBy });
+    } catch (err) {
+      if (questionDocs.length) await Question.deleteMany({ _id: { $in: questionDocs.map((q) => q._id) } });
+      throw err;
+    }
   }
 
   const calculatedTotalMarks =
@@ -530,7 +702,10 @@ export const createAssignmentService = async ({
     resolvedStatus = resolvedIsPublished ? "published" : "draft";
   }
 
-  const assignment = await Assignment.create({
+  let assignment;
+  try {
+  assignment = await Assignment.create({
+    _id: assignmentId,
     title,
     description,
     courseId,
@@ -554,7 +729,16 @@ export const createAssignmentService = async ({
     ...(answerKey !== undefined && { answerKey }),
     ...(useAnswerKeyForGrading !== undefined && { useAnswerKeyForGrading: toBool(useAnswerKeyForGrading) }),
     ...(aiGradingEnabled !== undefined && { aiGradingEnabled: toBool(aiGradingEnabled) }),
+    ...(variantBatch && { files: variantBatch.files }),
   });
+  } catch (err) {
+    // Nothing may stay behind: uploaded PDFs, grading versions, questions.
+    if (variantBatch) await variantBatch.rollback();
+    if (questionDocs.length) await Question.deleteMany({ _id: { $in: questionDocs.map((q) => q._id) } });
+    throw err;
+  }
+
+  if (variantBatch) await finalizeVariantBatch(assignment._id, assignment.title, variantBatch.summary, actor || { _id: createdBy });
 
   if (formFile) {
     try {
@@ -685,17 +869,56 @@ export const updateAssignmentService = async (
     useAnswerKeyForGrading,
     aiGradingEnabled,
     status,
+    // ✅ One-request variants (edit form "Variants" section)
+    variants,
+    variantFiles = [],
+    confirmWarnings,
+    confirmReplace,
   },
   user
 ) => {
-  const assignment = await Assignment.findById(id);
+  const variantInput = parseVariantsField(variants);
+  // Converts a legacy single file into files[] (pinning its learners) before
+  // variants are edited, and enforces tutor ownership.
+  if (variantInput) await loadSlotForVariantEdit(id, user);
+
+  const assignment = await Assignment.findById(id).select("+gradingPrompt +answerKey");
   if (!assignment) throw new ApiError(404, "Assignment not found");
+  // Single-file papers may fall back to the assignment-level key / prompt.
+  const fallbackBefore = `${assignment.gradingPrompt || ""}\u0000${assignment.answerKey || ""}`;
 
   if (
     user.role === "tutor" &&
     assignment.createdBy.toString() !== user._id.toString()
   ) {
     throw new ApiError(403, "You can only edit your own assignments");
+  }
+
+  // Validate + upload ALL variant changes before any field is saved.
+  let variantBatch = null;
+  if (variantInput?.length || (variantFiles || []).length) {
+    const isAdminUser = ["admin", "super_admin"].includes(user.role);
+    const plannedTotal = Array.isArray(questions)
+      ? totalMarks != null && totalMarks !== ""
+        ? Number(totalMarks)
+        : questions.reduce((sum, q) => sum + (Number(q?.marks) || 0), 0)
+      : totalMarks !== undefined
+        ? Number(totalMarks)
+        : assignment.totalMarks;
+    const slotLean = assignment.toObject();
+    const plan = await prepareVariantBatch(
+      slotLean,
+      {
+        totalMarks: plannedTotal,
+        passingMarks: passingMarks !== undefined ? Number(passingMarks) || 0 : assignment.passingMarks,
+        gradingPrompt: isAdminUser && gradingPrompt !== undefined ? gradingPrompt : assignment.gradingPrompt || "",
+      },
+      variantInput || [],
+      variantFiles,
+      user,
+      { confirmWarnings: confirmWarnings === true || confirmWarnings === "true", confirmReplace: confirmReplace === true || confirmReplace === "true" },
+    );
+    variantBatch = await executeVariantBatch(assignment._id, slotLean, plan, user);
   }
 
   if (title !== undefined) assignment.title = title;
@@ -759,7 +982,27 @@ export const updateAssignmentService = async (
       : null;
   if (formFile) validatePdfUpload(formFile);
 
-  await assignment.save();
+  if (variantBatch) {
+    assignment.files = variantBatch.files;
+    // Fail (instead of overwriting) if someone else changed the assignment
+    // since it was loaded — e.g. toggled a variant in another tab.
+    assignment.$where = { updatedAt: assignment.updatedAt };
+  }
+  try {
+    await assignment.save();
+  } catch (err) {
+    if (variantBatch) await variantBatch.rollback();
+    if (err?.name === "DocumentNotFoundError") {
+      throw new ApiError(409, "This assignment was changed by someone else while you were editing. Your changes were not saved; reload and try again.");
+    }
+    throw err;
+  }
+  if (variantBatch) await finalizeVariantBatch(assignment._id, assignment.title, variantBatch.summary, user);
+  // Assignment-level key / prompt changed: waiting submissions on a
+  // single-file paper may now be AI-gradable (best effort, never throws).
+  if (`${assignment.gradingPrompt || ""}\u0000${assignment.answerKey || ""}` !== fallbackBefore) {
+    await releaseAwaitingForSlot(assignment._id);
+  }
 
   if (formFile) {
     await addVariantFromAssignmentForm(assignment._id, formFile, user);

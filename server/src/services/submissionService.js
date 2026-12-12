@@ -1,6 +1,8 @@
 
 
+
 // import Submission from "../models/Submission.js";
+// import PaperAssignment from "../models/PaperAssignment.js";
 // import Answer from "../models/Answer.js";
 // import Assignment from "../models/Assignment.js";
 // import User from "../models/User.js";
@@ -17,6 +19,7 @@
 //   gradeWrittenAnswers,
 //   reviewProjectSubmission,
 // } from "./geminiService.js";
+// import { gradeVariantSubmission, isVariantSubmission, resolveSubmissionVersion, gradingSnapshot, keySnapshot, assertNotGrading, submitTimeGradingFields } from "./variantGradingService.js";
 // import { getPaperSnapshotForSubmission } from "./paperAssignmentService.js";
 
 // // ─── helpers ─────────────────────────────────────────────────────────────────
@@ -138,12 +141,74 @@
 
 // // ─── SUBMIT ───────────────────────────────────────────────────────────────────
 
+// // Variant paper: pin the CURRENT answer-key version + totals of the learner's
+// // own variant, or flag the submission "awaiting answer key" (see
+// // variantGradingService.submitTimeGradingFields). Spread AFTER
+// // `variantGradingVersionId` in Submission.create so it wins.
+// export const variantMarkFields = async paper => submitTimeGradingFields(null, paper);
+// const applyVariantMarks = sub => {
+//   if (sub.assignmentId && sub.variantTotalMarks != null) {
+//     sub.assignmentId.totalMarks = sub.variantTotalMarks;
+//     sub.assignmentId.passingMarks = sub.variantPassingMarks;
+//   }
+// };
+// const prepareVariantGrade = async (sub, reason, actor, reviewConfirmed) => {
+//   assertNotGrading(sub);
+//   if (!(await isVariantSubmission(sub))) return null;
+//   const user = await User.findById(actor).select("role name");
+//   if (!["admin", "super_admin"].includes(user?.role)) throw new ApiError(403, "Administrator access required");
+//   if (reviewConfirmed !== true) throw new ApiError(400, "Confirm human review of marks and confidential feedback before publishing");
+//   if (typeof reason !== "string" || !reason.trim() || reason.length > 1000) throw new ApiError(400, "A grading reason is required");
+//   const variant = await resolveSubmissionVersion(sub, { purpose: "publish" });
+//   return { ...variant, actorName: user.name || null };
+// };
+// const recordVariantGrade = (sub, variant, score, feedback, reason, actor, action, proposed) => {
+//   if (typeof feedback !== "string" || feedback.length > 20000) throw new ApiError(400, "Invalid feedback");
+//   const grades = proposed || (action === "accept_ai_draft" ? sub.aiDraft.variantQuestions : null);
+//   let finalQuestions = [];
+//   if (action === "accept_ai_draft" || grades?.length) {
+//     if (!Array.isArray(grades) || grades.length !== variant.scheme.questions.length) throw new ApiError(400, "Provide one grade per scheme question");
+//     const ids = new Set();
+//     const aiById = new Map((sub.aiDraft?.variantQuestions || []).map(q => [q.id, q]));
+//     finalQuestions = grades.map(g => {
+//       const q = variant.scheme.questions.find(x => x.id === g.id);
+//       if (!q || ids.has(g.id) || typeof g.score !== "number" || !Number.isFinite(g.score) || g.score < 0 || g.score > q.marks || typeof g.feedback !== "string" || g.feedback.length > 2000) throw new ApiError(400, "Invalid question grade");
+//       ids.add(g.id);
+//       const ai = aiById.get(g.id);
+//       return { id: g.id, score: g.score, maxScore: q.marks, feedback: g.feedback,
+//         ...(q.number ? { questionNumber: q.number } : {}),
+//         ...(ai ? { aiScore: ai.score, learnerAnswer: ai.learnerAnswer || "", unclear: !!ai.unclear } : {}) };
+//     });
+//     if (Math.abs(finalQuestions.reduce((sum, q) => sum + q.score, 0) - score) > 0.000001) throw new ApiError(400, "Question scores must add up to the final score");
+//   }
+//   const previousQuestions = JSON.parse(JSON.stringify(sub.variantQuestionGrades || []));
+//   sub.variantQuestionGrades = finalQuestions;
+//   const snapshot = gradingSnapshot(variant.variantId, variant.version, variant.config, variant.variantName);
+//   sub.gradingHistory.push({ action, actor, actorName: variant.actorName || null, at: new Date(), reason, oldScore: sub.totalScore, oldFeedback: sub.feedback, newScore: score, newFeedback: feedback, oldQuestions: previousQuestions, oldSnapshot: sub.gradingSnapshot, snapshot, finalQuestions, aiDraft: sub.aiDraft });
+//   sub.variantId = variant.variantId;
+//   sub.variantGradingVersionId = variant.version._id;
+//   sub.variantTotalMarks = variant.scheme.totalMarks;
+//   sub.variantPassingMarks = variant.scheme.passingMarks;
+//   sub.gradingSnapshot = snapshot;
+//   sub.gradingKeySnapshot = keySnapshot(variant);
+//   sub.needsHumanReview = false;
+//   sub.gradingState = "idle";
+//   sub.gradingError = "";
+// };
+// const persistVariantGrade = async (sub) => {
+//   const paths = ["variantId", "variantGradingVersionId", "variantTotalMarks", "variantPassingMarks", "variantQuestionGrades", "gradingHistory", "gradingSnapshot", "gradingKeySnapshot", "needsHumanReview", "gradingState", "gradingError", "totalScore", "feedback", "status", "gradedBy", "gradedAt", "passFail", "approvalStatus", "approvedAt", "approvedBy", "aiDraft", "reviewAnnotations", "annotations"];
+//   const plain = sub.toObject({ depopulate: true });
+//   const fields = Object.fromEntries(paths.map(k => [k, plain[k]]).filter(([,v]) => v !== undefined));
+//   const result = await Submission.updateOne({ _id: sub._id, updatedAt: sub.updatedAt, $or: [{ gradingLockUntil: null }, { gradingLockUntil: { $lt: new Date() } }] }, { $set: fields }, { runValidators: true });
+//   if (!result.matchedCount) throw new ApiError(409, "Submission changed during review; reload before publishing");
+// };
 // export const submitAssignmentService = async ({
 //   assignmentId,
 //   studentId,
 //   answers = [],
 //   fileBuffer,
 //   fileOriginalName,
+//   expectedVariantId,
 // }) => {
 //   const assignment =
 //     await Assignment.findById(assignmentId).populate("questions");
@@ -171,6 +236,8 @@
 //     }
 //   }
 
+//   const paperFile = await getPaperSnapshotForSubmission(assignmentId, studentId);
+//   if (expectedVariantId && String(paperFile?.fileId || "") !== String(expectedVariantId)) throw new ApiError(409, "Assigned paper changed. Refresh and answer the current paper before submitting.");
 //   let submissionFile = null;
 //   if (fileBuffer && fileOriginalName) {
 //     const result = await uploadPdfToCloudinary(
@@ -185,8 +252,6 @@
 //     };
 //   }
 
-//   // ✅ Multi-variant papers: remember which paper variant this answers.
-//   const paperFile = await getPaperSnapshotForSubmission(assignmentId, studentId);
 
 //   const submission = await Submission.create({
 //     assignmentId,
@@ -195,6 +260,9 @@
 //     isLate: !!isLate,
 //     submissionFile,
 //     paperFile,
+//     variantId: paperFile?.fileId || null,
+//     variantGradingVersionId: paperFile?.gradingVersionId || null,
+//     ...(await variantMarkFields(paperFile)),
 //     approvalStatus: assignment.requireAdminApproval
 //       ? "pending"
 //       : "not_required",
@@ -216,7 +284,7 @@
 //     const { patches, correctCount, wrongCount, autoScore, allAutoGradable } =
 //       runAutoGrading(assignment.questions, answerDocs);
 
-//     if (patches.length > 0) {
+//     if (!paperFile?.fileId && patches.length > 0) {
 //       await Promise.all(
 //         patches.map((p) =>
 //           Answer.findByIdAndUpdate(p.answerId, {
@@ -248,18 +316,21 @@
 //     await submission.save();
 //   }
 
-//   return Submission.findById(submission._id)
+//   const result = await Submission.findById(submission._id).select("-aiDraft")
 //     .populate(
 //       "assignmentId",
 //       "title dueDate totalMarks assessmentType passingMarks",
 //     )
 //     .populate("answers");
+//   applyVariantMarks(result);
+//   return result;
 // };
 
 // // ─── MY SUBMISSION ────────────────────────────────────────────────────────────
 
 // export const getMySubmissionService = async (assignmentId, studentId) => {
 //   const submission = await Submission.findOne({ assignmentId, studentId })
+//     .select("-aiDraft -gradingHistory -gradingError")
 //     .populate({
 //       path: "assignmentId",
 //       select:
@@ -267,7 +338,7 @@
 //       populate: [
 //         {
 //           path: "questions",
-//           select: "prompt type marks options correctAnswer correctAnswers",
+//           select: "prompt type marks options",
 //         },
 //         { path: "courseId", select: "title" },
 //       ],
@@ -276,7 +347,7 @@
 //       path: "answers",
 //       populate: {
 //         path: "questionId",
-//         select: "prompt type marks options correctAnswer correctAnswers",
+//         select: "prompt type marks options",
 //       },
 //     })
 //     .populate("gradedBy", "name email")
@@ -293,10 +364,15 @@
 //   // assignment allows it AND the submission has actually been graded
 //   // (or fully approved), so students can't see answers mid-attempt.
 //   const canShowAnswers =
-//     submission.assignmentId?.showCorrectAnswers &&
-//     ["graded", "ai_reviewed", "approved"].includes(submission.status);
+//     !submission.variantId && !submission.paperFile?.fileId && submission.assignmentId?.showCorrectAnswers &&
+//     ["graded", "approved"].includes(submission.status);
 
+//   if (canShowAnswers && !await isVariantSubmission(submission)) {
+//     await submission.assignmentId.populate({ path: "questions", select: "prompt type marks options correctAnswer correctAnswers" });
+//     await Promise.all(submission.answers.map(answer => answer.populate({ path: "questionId", select: "prompt type marks options correctAnswer correctAnswers" })));
+//   }
 //   const result = submission.toObject({ virtuals: true });
+//   applyVariantMarks(result);
 
 //   // FIX: reviewer annotations stay hidden from the learner until the
 //   // submission is graded (and approved, when approval is required).
@@ -416,6 +492,7 @@
 //     Submission.countDocuments(filter),
 //   ]);
 
+//   submissions.forEach(applyVariantMarks);
 //   return {
 //     submissions,
 //     total,
@@ -429,15 +506,16 @@
 
 // export const getSubmissionByIdService = async (id, user) => {
 //   const submission = await Submission.findById(id)
+//     .select(["admin", "super_admin"].includes(user.role) ? "+gradingHistory +gradingError +gradingKeySnapshot" : "-aiDraft -gradingHistory -gradingError -gradingKeySnapshot -adminActivity")
 //     .populate("studentId", "name email avatar")
 //     .populate({
 //       path: "assignmentId",
 //       select:
-//         "title dueDate totalMarks questions courseId createdBy file assessmentType passingMarks requireAdminApproval gradingPrompt answerKey useAnswerKeyForGrading aiGradingEnabled showCorrectAnswers allowResubmission maxResubmissions",
+//         "title dueDate totalMarks questions courseId createdBy file assessmentType passingMarks requireAdminApproval useAnswerKeyForGrading aiGradingEnabled showCorrectAnswers allowResubmission maxResubmissions",
 //       populate: {
 //         path: "questions",
 //         select:
-//           "prompt type marks options correctAnswer correctAnswers rubric aiRules",
+//           user.role === "student" ? "prompt type marks options" : "prompt type marks options correctAnswer correctAnswers rubric aiRules",
 //       },
 //     })
 //     .populate({
@@ -445,7 +523,7 @@
 //       populate: {
 //         path: "questionId",
 //         select:
-//           "prompt type marks options correctAnswer correctAnswers rubric aiRules",
+//           user.role === "student" ? "prompt type marks options" : "prompt type marks options correctAnswer correctAnswers rubric aiRules",
 //       },
 //     })
 //     .populate("gradedBy", "name email")
@@ -482,7 +560,7 @@
 //   //  - learners must never see another variant through `assignmentId.file`
 //   //    (which mirrors the slot's primary file), so it is replaced with
 //   //    their own paper.
-//   if (submission.assignmentId?._id && !submission.paperFile?.fileId) {
+//   if (user.role !== "student" && submission.assignmentId?._id && !submission.paperFile?.fileId && !await isVariantSubmission(submission)) {
 //     const snap = await getPaperSnapshotForSubmission(
 //       submission.assignmentId._id,
 //       submission.studentId?._id || submission.studentId,
@@ -490,7 +568,7 @@
 //     );
 //     if (snap) submission.paperFile = snap;
 //   }
-//   if (user.role === "student" && submission.assignmentId) {
+//   if ((user.role === "student" || await isVariantSubmission(submission)) && submission.assignmentId) {
 //     submission.assignmentId.file = submission.paperFile?.url
 //       ? {
 //           url: submission.paperFile.url,
@@ -500,7 +578,55 @@
 //       : { url: null, public_id: null, originalName: null };
 //   }
 
+//   applyVariantMarks(submission);
+//   if (["admin", "super_admin"].includes(user.role)) return decorateForAdminReview(submission);
 //   return submission;
+// };
+
+// /**
+//  * Admin review extras (plain object, admin responses only):
+//  *  - gradingHistory with actor names and a per-question old → new summary
+//  *    (bulky draft copies are dropped from the response, kept in the DB);
+//  *  - paperReassignedTo when the learner was moved to another paper after
+//  *    submitting (the grade stays labelled with the paper actually answered).
+//  */
+// const decorateForAdminReview = async (submission) => {
+//   const plain = submission.toObject({ virtuals: true });
+//   const history = Array.isArray(plain.gradingHistory) ? plain.gradingHistory : [];
+//   const missing = [...new Set(history.filter(h => !h.actorName && h.actor).map(h => String(h.actor)))];
+//   const names = missing.length
+//     ? new Map((await User.find({ _id: { $in: missing } }).select("name").lean()).map(u => [String(u._id), u.name]))
+//     : new Map();
+//   const scoreMap = list => new Map((Array.isArray(list) ? list : []).map(q => [q.id, q.score]));
+//   plain.gradingHistory = history.map(h => {
+//     // Publishing a reviewed draft: compare against what the AI proposed.
+//     // Manual edit: compare against the previously published marks.
+//     const before = scoreMap(h.action === "accept_ai_draft" ? h.aiDraft?.variantQuestions : h.oldQuestions);
+//     const after = scoreMap(h.finalQuestions?.length ? h.finalQuestions : null);
+//     const changedQuestions = [...after.entries()]
+//       .filter(([id, score]) => before.has(id) && before.get(id) !== score)
+//       .map(([id, score]) => `${id}: ${before.get(id)} → ${score}`);
+//     return {
+//       action: h.action,
+//       actor: h.actor,
+//       actorName: h.actorName || names.get(String(h.actor)) || null,
+//       at: h.at,
+//       reason: h.reason,
+//       oldScore: h.oldScore ?? null,
+//       newScore: h.newScore ?? null,
+//       oldFeedback: h.oldFeedback,
+//       newFeedback: h.newFeedback,
+//       changedQuestions,
+//       variantName: h.snapshot?.variantName || null,
+//       answerKeyVersionId: h.snapshot?.answerKeyVersionId || null,
+//     };
+//   });
+//   const variantId = plain.variantId || plain.paperFile?.fileId;
+//   if (variantId && plain.assignmentId && plain.studentId) {
+//     const pa = await PaperAssignment.findOne({ assignmentId: plain.assignmentId._id || plain.assignmentId, studentId: plain.studentId._id || plain.studentId }).select("fileId fileName").lean();
+//     if (pa && String(pa.fileId) !== String(variantId)) plain.paperReassignedTo = pa.fileName || "another paper";
+//   }
+//   return plain;
 // };
 
 // // ─── GRADE ────────────────────────────────────────────────────────────────────
@@ -510,6 +636,9 @@
 //   {
 //     totalScore,
 //     feedback,
+//     reason,
+//     variantQuestionGrades,
+//     reviewConfirmed,
 //     questionGrades = [],
 //     reviewAnnotations = [],
 //     // FIX: Accept both key names for backward compat
@@ -518,7 +647,7 @@
 //   },
 //   gradedBy,
 // ) => {
-//   const submission = await Submission.findById(id).populate(
+//   const submission = await Submission.findById(id).select("+gradingLockUntil +gradingHistory").populate(
 //     "assignmentId",
 //     "totalMarks passingMarks requireAdminApproval",
 //   );
@@ -527,8 +656,9 @@
 //   if (totalScore === undefined || totalScore === null)
 //     throw new ApiError(400, "totalScore is required");
 
-//   const maxMarks = Number(submission.assignmentId?.totalMarks || 0);
-//   if (maxMarks > 0 && Number(totalScore) > maxMarks)
+//   const variant = await prepareVariantGrade(submission, reason, gradedBy, reviewConfirmed);
+//   const maxMarks = Number(variant?.scheme.totalMarks ?? submission.assignmentId?.totalMarks ?? 0);
+//   if (!Number.isFinite(Number(totalScore)) || Number(totalScore) < 0 || (maxMarks > 0 && Number(totalScore) > maxMarks))
 //     throw new ApiError(
 //       400,
 //       `Score (${totalScore}) cannot exceed total marks (${maxMarks})`,
@@ -543,9 +673,9 @@
 //     ? sanitizeAnnotations(incomingDocAnnotations, { maxMarks })
 //     : null;
 
-//   if (questionGrades.length > 0) {
+//   if (!variant && questionGrades.length > 0) {
 //     const updateOps = questionGrades.map(({ answerId, marks, isCorrect }) =>
-//       Answer.findByIdAndUpdate(answerId, {
+//       Answer.findOneAndUpdate({ _id: answerId, submissionId: submission._id }, {
 //         ...(marks !== undefined && { marksAwarded: marks }),
 //         ...(isCorrect !== undefined && { isCorrect }),
 //       }),
@@ -553,23 +683,22 @@
 //     await Promise.all(updateOps);
 //   }
 
+//   if (variant) { recordVariantGrade(submission, variant, Number(totalScore), feedback || "", reason, gradedBy, "manual_grade", variantQuestionGrades); submission.aiDraft = { generatedAt: null, accepted: false }; }
 //   submission.totalScore = Number(totalScore);
 //   submission.feedback = feedback || "";
 //   submission.status = "graded";
 //   submission.gradedBy = gradedBy;
 //   submission.gradedAt = new Date();
-//   submission.passFail = computePassFail(
-//     Number(totalScore),
-//     submission.assignmentId?.passingMarks,
-//   );
+//   submission.passFail = variant ? (Number(totalScore) >= variant.scheme.passingMarks ? "pass" : "fail") : computePassFail(Number(totalScore), submission.assignmentId?.passingMarks);
 //   // Grading does not by itself complete the approval workflow — if the
 //   // assignment requires admin approval, the submission still needs an
 //   // explicit Approve action (MODULE 6) even though it now has a grade.
 //   if (
 //     submission.assignmentId?.requireAdminApproval &&
-//     submission.approvalStatus !== "approved"
+//     (variant || submission.approvalStatus !== "approved")
 //   ) {
 //     submission.approvalStatus = "pending";
+//     if (variant) { submission.approvedAt = null; submission.approvedBy = null; }
 //   }
 
 //   if (reviewAnnotations.length > 0)
@@ -581,7 +710,7 @@
 //     submission.annotations = cleanDocAnnotations;
 //   }
 
-//   await submission.save();
+//   if (variant) await persistVariantGrade(submission); else await submission.save();
 
 //   return Submission.findById(submission._id)
 //     .populate("studentId", "name email")
@@ -619,7 +748,7 @@
 
 //   // FIX: shared sanitizer replaces the duplicated inline whitelist.
 //   const clean = sanitizeAnnotations(annotations, {
-//     maxMarks: Number(submission.assignmentId?.totalMarks || 0),
+//     maxMarks: Number(submission.variantTotalMarks ?? submission.assignmentId?.totalMarks ?? 0),
 //   });
 
 //   submission.annotations = clean;
@@ -683,7 +812,7 @@
 //   const submission = await Submission.findOne({
 //     assignmentId,
 //     studentId,
-//   });
+//   }).select("+gradingLockUntil");
 
 //   if (!submission) {
 //     throw new ApiError(
@@ -710,6 +839,7 @@
 //   // 5. RESUBMISSION GATING
 //   // ============================================================
 
+//   assertNotGrading(submission);
 //   const FINALIZED_STATUSES = [
 //     "graded",
 //     "ai_reviewed",
@@ -844,6 +974,11 @@
 //   // ============================================================
 
 //   submission.status = "submitted";
+//   submission.aiDraft = {};
+//   submission.gradingState = "idle";
+//   submission.gradingSnapshot = null;
+//   submission.variantQuestionGrades = [];
+//   submission.needsHumanReview = false;
 
 //   submission.totalScore = null;
 //   submission.feedback = "";
@@ -905,12 +1040,11 @@
 //   // 14. RETURN UPDATED SUBMISSION
 //   // ============================================================
 
-//   return Submission.findById(submission._id)
-//     .populate(
-//       "assignmentId",
-//       "title dueDate totalMarks"
-//     )
+//   const result = await Submission.findById(submission._id).select("-aiDraft")
+//     .populate("assignmentId", "title dueDate totalMarks passingMarks")
 //     .populate("answers");
+//   applyVariantMarks(result);
+//   return result;
 // };
 
 // /* ════════════════════════════════════════════════════════════════
@@ -924,12 +1058,16 @@
 //  * Reuses geminiService.gradeWrittenAnswers. Writes the result into
 //  * submission.aiDraft ONLY — never into the real grade fields.
 //  */
-// export const aiGradeTextService = async (submissionId, user) => {
+// export const aiGradeTextService = async (submissionId, user, reason) => {
+//   const existing = await Submission.findById(submissionId);
+//   if (!existing) throw new ApiError(404, "Submission not found");
+//   if (await isVariantSubmission(existing)) return gradeVariantSubmission(submissionId, user, reason);
+//   if (!["admin", "super_admin"].includes(user.role)) throw new ApiError(403, "Administrator access required");
 //   const submission = await Submission.findById(submissionId)
 //     .populate({
 //       path: "assignmentId",
 //       select:
-//         "questions gradingPrompt answerKey useAnswerKeyForGrading aiGradingEnabled createdBy totalMarks",
+//         "questions +gradingPrompt +answerKey useAnswerKeyForGrading aiGradingEnabled createdBy totalMarks",
 //       populate: {
 //         path: "questions",
 //         select: "prompt type marks rubric correctAnswer",
@@ -1020,11 +1158,15 @@
 //  * AI-reviews a project_submission's uploaded file. Reuses
 //  * geminiService.reviewProjectSubmission. Draft-only, same as above.
 //  */
-// export const aiReviewProjectService = async (submissionId, user) => {
+// export const aiReviewProjectService = async (submissionId, user, reason) => {
+//   const existing = await Submission.findById(submissionId);
+//   if (!existing) throw new ApiError(404, "Submission not found");
+//   if (await isVariantSubmission(existing)) return gradeVariantSubmission(submissionId, user, reason);
+//   if (!["admin", "super_admin"].includes(user.role)) throw new ApiError(403, "Administrator access required");
 //   const submission = await Submission.findById(submissionId).populate({
 //     path: "assignmentId",
 //     select:
-//       "gradingPrompt answerKey useAnswerKeyForGrading totalMarks createdBy",
+//       "+gradingPrompt +answerKey useAnswerKeyForGrading totalMarks createdBy",
 //   });
 
 //   if (!submission) throw new ApiError(404, "Submission not found");
@@ -1086,10 +1228,10 @@
 //  */
 // export const acceptAiDraftService = async (
 //   id,
-//   { totalScore, feedback, questionGrades } = {},
+//   { totalScore, feedback, questionGrades, reason, variantQuestionGrades, reviewConfirmed } = {},
 //   gradedBy,
 // ) => {
-//   const submission = await Submission.findById(id).populate(
+//   const submission = await Submission.findById(id).select("+gradingLockUntil +gradingHistory").populate(
 //     "assignmentId",
 //     "totalMarks passingMarks requireAdminApproval",
 //   );
@@ -1116,20 +1258,23 @@
 //       ? questionGrades
 //       : submission.aiDraft.questionGrades || [];
 
-//   const maxMarks = Number(submission.assignmentId?.totalMarks || 0);
-//   if (maxMarks > 0 && finalScore > maxMarks) {
+//   const variant = await prepareVariantGrade(submission, reason, gradedBy, reviewConfirmed);
+//   const maxMarks = Number(variant?.scheme.totalMarks ?? submission.assignmentId?.totalMarks ?? 0);
+//   if (!Number.isFinite(finalScore) || finalScore < 0 || (maxMarks > 0 && finalScore > maxMarks)) {
 //     throw new ApiError(
 //       400,
 //       `Score (${finalScore}) cannot exceed total marks (${maxMarks})`,
 //     );
 //   }
 
-//   if (finalQuestionGrades.length > 0) {
+//   if (variant && (submission.gradingState === "failed" || submission.gradingState === "awaiting_grading_setup")) throw new ApiError(409, "Latest AI attempt failed; generate a fresh draft or publish a manual review");
+//   if (variant && (!submission.aiDraft.snapshot || String(submission.aiDraft.snapshot.answerKeyVersionId) !== String(variant.version._id))) throw new ApiError(409, "Generate a fresh variant draft first");
+//   if (!variant && finalQuestionGrades.length > 0) {
 //     await Promise.all(
 //       finalQuestionGrades
 //         .filter((g) => g.answerId)
 //         .map((g) =>
-//           Answer.findByIdAndUpdate(g.answerId, {
+//           Answer.findOneAndUpdate({ _id: g.answerId, submissionId: submission._id }, {
 //             ...(g.marksAwarded !== undefined && {
 //               marksAwarded: g.marksAwarded,
 //             }),
@@ -1139,24 +1284,26 @@
 //     );
 //   }
 
+//   if (variant) {
+//     recordVariantGrade(submission, variant, finalScore, finalFeedback, reason, gradedBy, "accept_ai_draft", variantQuestionGrades);
+//   }
 //   submission.totalScore = finalScore;
 //   submission.feedback = finalFeedback;
 //   submission.status = "graded";
 //   submission.gradedBy = gradedBy;
 //   submission.gradedAt = new Date();
-//   submission.passFail = computePassFail(
-//     finalScore,
-//     submission.assignmentId?.passingMarks,
-//   );
+//   submission.passFail = variant ? (finalScore >= variant.scheme.passingMarks ? "pass" : "fail") : computePassFail(finalScore, submission.assignmentId?.passingMarks);
 //   submission.aiDraft.accepted = true;
+//   if (variant) submission.gradingState = "idle";
 //   if (
 //     submission.assignmentId?.requireAdminApproval &&
-//     submission.approvalStatus !== "approved"
+//     (variant || submission.approvalStatus !== "approved")
 //   ) {
 //     submission.approvalStatus = "pending";
+//     if (variant) { submission.approvedAt = null; submission.approvedBy = null; }
 //   }
 
-//   await submission.save();
+//   if (variant) await persistVariantGrade(submission); else await submission.save();
 
 //   return Submission.findById(submission._id)
 //     .populate("studentId", "name email")
@@ -1203,12 +1350,13 @@
 //  * assignment's allowResubmission / maxResubmissions configuration.
 //  */
 // export const requestResubmissionService = async (id, feedback, user) => {
-//   const submission = await Submission.findById(id).populate(
+//   const submission = await Submission.findById(id).select("+gradingLockUntil").populate(
 //     "assignmentId",
 //     "allowResubmission maxResubmissions createdBy",
 //   );
 //   if (!submission) throw new ApiError(404, "Submission not found");
 
+//   assertNotGrading(submission);
 //   const assignment = submission.assignmentId;
 //   if (
 //     user.role === "tutor" &&
@@ -1253,10 +1401,8 @@
 
 
 
-
-
-
 import Submission from "../models/Submission.js";
+import PaperAssignment from "../models/PaperAssignment.js";
 import Answer from "../models/Answer.js";
 import Assignment from "../models/Assignment.js";
 import User from "../models/User.js";
@@ -1273,8 +1419,7 @@ import {
   gradeWrittenAnswers,
   reviewProjectSubmission,
 } from "./geminiService.js";
-import { gradeVariantSubmission, isVariantSubmission, resolveSubmissionVersion, gradingSnapshot, assertNotGrading } from "./variantGradingService.js";
-import Version from "../models/VariantGradingVersion.js";
+import { gradeVariantSubmission, isVariantSubmission, resolveSubmissionVersion, gradingSnapshot, keySnapshot, assertNotGrading, submitTimeGradingFields, paperLabelFor, isSingleFileSlot } from "./variantGradingService.js";
 import { getPaperSnapshotForSubmission } from "./paperAssignmentService.js";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
@@ -1394,13 +1539,21 @@ const computePassFail = (score, passingMarks) => {
   return score >= passingMarks ? "pass" : "fail";
 };
 
+// Paper (variant / single-file) grades: no pass mark set → marks only, no
+// pass/fail is invented ("pending"). A pass mark of 0 is a real pass mark.
+const variantPassFail = (score, passMark) => {
+  if (score === null || score === undefined || !Number.isFinite(Number(score))) return "pending";
+  if (passMark === null || passMark === undefined || !Number.isFinite(Number(passMark))) return "pending";
+  return Number(score) >= Number(passMark) ? "pass" : "fail";
+};
+
 // ─── SUBMIT ───────────────────────────────────────────────────────────────────
 
-export const variantMarkFields = async paper => {
-  if (!paper?.gradingVersionId) return {};
-  const version = await Version.findOne({ _id: paper.gradingVersionId, variantId: paper.fileId }).lean();
-  return version ? { variantTotalMarks: version.material.scheme.totalMarks, variantPassingMarks: version.material.scheme.passingMarks } : {};
-};
+// Variant paper: pin the CURRENT answer-key version + totals of the learner's
+// own variant, or flag the submission "awaiting answer key" (see
+// variantGradingService.submitTimeGradingFields). Spread AFTER
+// `variantGradingVersionId` in Submission.create so it wins.
+export const variantMarkFields = async paper => submitTimeGradingFields(null, paper);
 const applyVariantMarks = sub => {
   if (sub.assignmentId && sub.variantTotalMarks != null) {
     sub.assignmentId.totalMarks = sub.variantTotalMarks;
@@ -1410,11 +1563,12 @@ const applyVariantMarks = sub => {
 const prepareVariantGrade = async (sub, reason, actor, reviewConfirmed) => {
   assertNotGrading(sub);
   if (!(await isVariantSubmission(sub))) return null;
-  const user = await User.findById(actor).select("role");
+  const user = await User.findById(actor).select("role name");
   if (!["admin", "super_admin"].includes(user?.role)) throw new ApiError(403, "Administrator access required");
   if (reviewConfirmed !== true) throw new ApiError(400, "Confirm human review of marks and confidential feedback before publishing");
   if (typeof reason !== "string" || !reason.trim() || reason.length > 1000) throw new ApiError(400, "A grading reason is required");
-  return resolveSubmissionVersion(sub);
+  const variant = await resolveSubmissionVersion(sub, { purpose: "publish" });
+  return { ...variant, actorName: user.name || null };
 };
 const recordVariantGrade = (sub, variant, score, feedback, reason, actor, action, proposed) => {
   if (typeof feedback !== "string" || feedback.length > 20000) throw new ApiError(400, "Invalid feedback");
@@ -1423,27 +1577,34 @@ const recordVariantGrade = (sub, variant, score, feedback, reason, actor, action
   if (action === "accept_ai_draft" || grades?.length) {
     if (!Array.isArray(grades) || grades.length !== variant.scheme.questions.length) throw new ApiError(400, "Provide one grade per scheme question");
     const ids = new Set();
+    const aiById = new Map((sub.aiDraft?.variantQuestions || []).map(q => [q.id, q]));
     finalQuestions = grades.map(g => {
       const q = variant.scheme.questions.find(x => x.id === g.id);
       if (!q || ids.has(g.id) || typeof g.score !== "number" || !Number.isFinite(g.score) || g.score < 0 || g.score > q.marks || typeof g.feedback !== "string" || g.feedback.length > 2000) throw new ApiError(400, "Invalid question grade");
-      ids.add(g.id); return { id: g.id, score: g.score, maxScore: q.marks, feedback: g.feedback };
+      ids.add(g.id);
+      const ai = aiById.get(g.id);
+      return { id: g.id, score: g.score, maxScore: q.marks, feedback: g.feedback,
+        ...(q.number ? { questionNumber: q.number } : {}),
+        ...(ai ? { aiScore: ai.score, learnerAnswer: ai.learnerAnswer || "", unclear: !!ai.unclear } : {}) };
     });
     if (Math.abs(finalQuestions.reduce((sum, q) => sum + q.score, 0) - score) > 0.000001) throw new ApiError(400, "Question scores must add up to the final score");
   }
+  const previousQuestions = JSON.parse(JSON.stringify(sub.variantQuestionGrades || []));
   sub.variantQuestionGrades = finalQuestions;
-  const snapshot = gradingSnapshot(variant.variantId, variant.version);
-  sub.gradingHistory.push({ action, actor, at: new Date(), reason, oldScore: sub.totalScore, oldFeedback: sub.feedback, newScore: score, newFeedback: feedback, oldSnapshot: sub.gradingSnapshot, snapshot, finalQuestions, aiDraft: sub.aiDraft });
+  const snapshot = gradingSnapshot(variant.variantId, variant.version, variant.config, variant.variantName);
+  sub.gradingHistory.push({ action, actor, actorName: variant.actorName || null, at: new Date(), reason, oldScore: sub.totalScore, oldFeedback: sub.feedback, newScore: score, newFeedback: feedback, oldQuestions: previousQuestions, oldSnapshot: sub.gradingSnapshot, snapshot, finalQuestions, aiDraft: sub.aiDraft });
   sub.variantId = variant.variantId;
-  sub.variantGradingVersionId = variant.version._id;
+  sub.variantGradingVersionId = variant.version?._id || null;
   sub.variantTotalMarks = variant.scheme.totalMarks;
   sub.variantPassingMarks = variant.scheme.passingMarks;
   sub.gradingSnapshot = snapshot;
+  sub.gradingKeySnapshot = keySnapshot(variant);
   sub.needsHumanReview = false;
   sub.gradingState = "idle";
   sub.gradingError = "";
 };
 const persistVariantGrade = async (sub) => {
-  const paths = ["variantId", "variantGradingVersionId", "variantTotalMarks", "variantPassingMarks", "variantQuestionGrades", "gradingHistory", "gradingSnapshot", "needsHumanReview", "gradingState", "gradingError", "totalScore", "feedback", "status", "gradedBy", "gradedAt", "passFail", "approvalStatus", "approvedAt", "approvedBy", "aiDraft", "reviewAnnotations", "annotations"];
+  const paths = ["variantId", "variantGradingVersionId", "variantTotalMarks", "variantPassingMarks", "variantQuestionGrades", "gradingHistory", "gradingSnapshot", "gradingKeySnapshot", "needsHumanReview", "gradingState", "gradingError", "totalScore", "feedback", "status", "gradedBy", "gradedAt", "passFail", "approvalStatus", "approvedAt", "approvedBy", "aiDraft", "reviewAnnotations", "annotations"];
   const plain = sub.toObject({ depopulate: true });
   const fields = Object.fromEntries(paths.map(k => [k, plain[k]]).filter(([,v]) => v !== undefined));
   const result = await Submission.updateOne({ _id: sub._id, updatedAt: sub.updatedAt, $or: [{ gradingLockUntil: null }, { gradingLockUntil: { $lt: new Date() } }] }, { $set: fields }, { runValidators: true });
@@ -1741,7 +1902,7 @@ export const listSubmissionsService = async ({
 
   submissions.forEach(applyVariantMarks);
   return {
-    submissions,
+    submissions: await withPaperLabels(submissions),
     total,
     page: Number(page),
     limit: Number(limit),
@@ -1749,11 +1910,32 @@ export const listSubmissionsService = async ({
   };
 };
 
+/**
+ * Staff list/detail extra (additive, read-only): `paperLabel` = the variant
+ * label of the paper the learner answered, or "Original file" on a
+ * single-file assignment; `singleFilePaper` flags that mode.
+ */
+const withPaperLabels = async (submissions) => {
+  const list = submissions.map((s) => (typeof s?.toObject === "function" ? s.toObject() : { ...s }));
+  const slotIds = [...new Set(list.filter((s) => s.variantId || s.paperFile?.fileId).map((s) => String(s.assignmentId?._id || s.assignmentId)))];
+  if (!slotIds.length) return list;
+  const slots = await Assignment.find({ _id: { $in: slotIds } }).select("files._id files.label files.originalName files.isDeleted").lean();
+  const byId = new Map(slots.map((a) => [String(a._id), a]));
+  for (const s of list) {
+    const fileId = s.variantId || s.paperFile?.fileId;
+    const slot = fileId ? byId.get(String(s.assignmentId?._id || s.assignmentId)) : null;
+    if (!slot) continue;
+    s.paperLabel = paperLabelFor(slot, fileId, s.paperFile?.originalName || null);
+    s.singleFilePaper = isSingleFileSlot(slot);
+  }
+  return list;
+};
+
 // ─── GET SUBMISSION DETAIL ────────────────────────────────────────────────────
 
 export const getSubmissionByIdService = async (id, user) => {
   const submission = await Submission.findById(id)
-    .select(["admin", "super_admin"].includes(user.role) ? "+gradingHistory +gradingError" : "-aiDraft -gradingHistory -gradingError -adminActivity")
+    .select(["admin", "super_admin"].includes(user.role) ? "+gradingHistory +gradingError +gradingKeySnapshot" : "-aiDraft -gradingHistory -gradingError -gradingKeySnapshot -adminActivity")
     .populate("studentId", "name email avatar")
     .populate({
       path: "assignmentId",
@@ -1826,7 +2008,57 @@ export const getSubmissionByIdService = async (id, user) => {
   }
 
   applyVariantMarks(submission);
+  if (["admin", "super_admin"].includes(user.role)) return decorateForAdminReview(submission);
   return submission;
+};
+
+/**
+ * Admin review extras (plain object, admin responses only):
+ *  - gradingHistory with actor names and a per-question old → new summary
+ *    (bulky draft copies are dropped from the response, kept in the DB);
+ *  - paperReassignedTo when the learner was moved to another paper after
+ *    submitting (the grade stays labelled with the paper actually answered).
+ */
+const decorateForAdminReview = async (submission) => {
+  const plain = submission.toObject({ virtuals: true });
+  const history = Array.isArray(plain.gradingHistory) ? plain.gradingHistory : [];
+  const missing = [...new Set(history.filter(h => !h.actorName && h.actor).map(h => String(h.actor)))];
+  const names = missing.length
+    ? new Map((await User.find({ _id: { $in: missing } }).select("name").lean()).map(u => [String(u._id), u.name]))
+    : new Map();
+  const scoreMap = list => new Map((Array.isArray(list) ? list : []).map(q => [q.id, q.score]));
+  plain.gradingHistory = history.map(h => {
+    // Publishing a reviewed draft: compare against what the AI proposed.
+    // Manual edit: compare against the previously published marks.
+    const before = scoreMap(h.action === "accept_ai_draft" ? h.aiDraft?.variantQuestions : h.oldQuestions);
+    const after = scoreMap(h.finalQuestions?.length ? h.finalQuestions : null);
+    const changedQuestions = [...after.entries()]
+      .filter(([id, score]) => before.has(id) && before.get(id) !== score)
+      .map(([id, score]) => `${id}: ${before.get(id)} → ${score}`);
+    return {
+      action: h.action,
+      actor: h.actor,
+      actorName: h.actorName || names.get(String(h.actor)) || null,
+      at: h.at,
+      reason: h.reason,
+      oldScore: h.oldScore ?? null,
+      newScore: h.newScore ?? null,
+      oldFeedback: h.oldFeedback,
+      newFeedback: h.newFeedback,
+      changedQuestions,
+      variantName: h.snapshot?.variantName || null,
+      answerKeyVersionId: h.snapshot?.answerKeyVersionId || null,
+    };
+  });
+  const variantId = plain.variantId || plain.paperFile?.fileId;
+  if (variantId && plain.assignmentId && plain.studentId) {
+    const pa = await PaperAssignment.findOne({ assignmentId: plain.assignmentId._id || plain.assignmentId, studentId: plain.studentId._id || plain.studentId }).select("fileId fileName").lean();
+    if (pa && String(pa.fileId) !== String(variantId)) plain.paperReassignedTo = pa.fileName || "another paper";
+    const [labelled] = await withPaperLabels([{ assignmentId: plain.assignmentId._id || plain.assignmentId, variantId, paperFile: plain.paperFile }]);
+    if (labelled?.paperLabel) plain.paperLabel = labelled.paperLabel;
+    if (labelled?.singleFilePaper !== undefined) plain.singleFilePaper = labelled.singleFilePaper;
+  }
+  return plain;
 };
 
 // ─── GRADE ────────────────────────────────────────────────────────────────────
@@ -1889,7 +2121,7 @@ export const gradeSubmissionService = async (
   submission.status = "graded";
   submission.gradedBy = gradedBy;
   submission.gradedAt = new Date();
-  submission.passFail = variant ? (Number(totalScore) >= variant.scheme.passingMarks ? "pass" : "fail") : computePassFail(Number(totalScore), submission.assignmentId?.passingMarks);
+  submission.passFail = variant ? variantPassFail(Number(totalScore), variant.scheme.passingMarks) : computePassFail(Number(totalScore), submission.assignmentId?.passingMarks);
   // Grading does not by itself complete the approval workflow — if the
   // assignment requires admin approval, the submission still needs an
   // explicit Approve action (MODULE 6) even though it now has a grade.
@@ -2179,6 +2411,12 @@ export const resubmitAssignmentService = async ({
   submission.gradingSnapshot = null;
   submission.variantQuestionGrades = [];
   submission.needsHumanReview = false;
+  // Paper submissions: re-check the grading mode (single-file without key /
+  // prompt → "pending manual review"; multi-variant without key → awaiting).
+  if (submission.paperFile?.fileId) {
+    const fields = await variantMarkFields(submission.paperFile);
+    if (fields.gradingState) submission.gradingState = fields.gradingState;
+  }
 
   submission.totalScore = null;
   submission.feedback = "";
@@ -2468,7 +2706,7 @@ export const acceptAiDraftService = async (
   }
 
   if (variant && (submission.gradingState === "failed" || submission.gradingState === "awaiting_grading_setup")) throw new ApiError(409, "Latest AI attempt failed; generate a fresh draft or publish a manual review");
-  if (variant && (!submission.aiDraft.snapshot || String(submission.aiDraft.snapshot.answerKeyVersionId) !== String(variant.version._id))) throw new ApiError(409, "Generate a fresh variant draft first");
+  if (variant && (!submission.aiDraft.snapshot || String(submission.aiDraft.snapshot.answerKeyVersionId || "") !== String(variant.version?._id || ""))) throw new ApiError(409, "Generate a fresh variant draft first");
   if (!variant && finalQuestionGrades.length > 0) {
     await Promise.all(
       finalQuestionGrades
@@ -2492,7 +2730,7 @@ export const acceptAiDraftService = async (
   submission.status = "graded";
   submission.gradedBy = gradedBy;
   submission.gradedAt = new Date();
-  submission.passFail = variant ? (finalScore >= variant.scheme.passingMarks ? "pass" : "fail") : computePassFail(finalScore, submission.assignmentId?.passingMarks);
+  submission.passFail = variant ? variantPassFail(finalScore, variant.scheme.passingMarks) : computePassFail(finalScore, submission.assignmentId?.passingMarks);
   submission.aiDraft.accepted = true;
   if (variant) submission.gradingState = "idle";
   if (

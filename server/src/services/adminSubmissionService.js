@@ -1,5 +1,6 @@
 
 
+
 // /**
 //  * adminSubmissionService
 //  *
@@ -41,7 +42,8 @@
 //   uploadPdfToCloudinary,
 //   deletePdfFromCloudinary,
 // } from "../utils/cloudinaryPdf.js";
-// import { runAutoGrading, computePassFail } from "./submissionService.js";
+// import { assertNotGrading } from "./variantGradingService.js";
+// import { runAutoGrading, computePassFail, variantMarkFields } from "./submissionService.js";
 // import { sanitizePlainText, sanitizeFilename } from "../utils/textSanitize.js";
 // import { escapeRegex } from "../utils/learnerFilters.js";
 // import { deriveFullName } from "../utils/nameUtils.js";
@@ -206,6 +208,7 @@
 
 // /** Applies the learner auto-grading rules to the submission's answers. */
 // const applyAutoGrading = async (submission, assignment, answerDocs) => {
+//   if (submission.variantId || submission.paperFile?.fileId) return;
 //   const { patches, correctCount, wrongCount, autoScore, allAutoGradable } =
 //     runAutoGrading(assignment.questions || [], answerDocs);
 //   if (!patches.length) return;
@@ -243,6 +246,10 @@
 //   submission.approvalStatus = assignment.requireAdminApproval ? "pending" : "not_required";
 //   submission.approvedBy = null;
 //   submission.approvedAt = null;
+//   submission.gradingState = "idle";
+//   submission.gradingSnapshot = null;
+//   submission.variantQuestionGrades = [];
+//   submission.needsHumanReview = false;
 //   submission.aiDraft = {
 //     questionGrades: [],
 //     feedbackText: "",
@@ -389,6 +396,9 @@
 //       isLate: computeIsLate(assignment, isLate),
 //       submissionFile,
 //       paperFile,
+//       variantId: paperFile?.fileId || null,
+//       variantGradingVersionId: paperFile?.gradingVersionId || null,
+//       ...(await variantMarkFields(paperFile)),
 //       approvalStatus: assignment.requireAdminApproval ? "pending" : "not_required",
 //       submittedByAdmin: true,
 //       adminSubmittedBy: admin._id,
@@ -458,17 +468,18 @@
 //   admin,
 // ) => {
 //   if (!isObjectId(String(id || ""))) throw new ApiError(400, "Invalid submission id");
-//   const submission = await Submission.findById(id).populate(
+//   const submission = await Submission.findById(id).select("+gradingLockUntil").populate(
 //     "studentId",
 //     "name firstName middleName lastName email",
 //   );
 //   if (!submission) throw new ApiError(404, "Submission not found");
 
+//   assertNotGrading(submission);
 //   const assignment = await loadAssignment(submission.assignmentId);
 //   assertValidPdf(file);
 //   const answers = parseAnswers(rawAnswers, assignment);
 //   const adminNote = cleanNote(note);
-//   const doReset = parseBool(resetGrading);
+//   let doReset = parseBool(resetGrading);
 
 //   // Work out what actually changes.
 //   const existingAnswers = await Answer.find({ submissionId: submission._id });
@@ -481,6 +492,7 @@
 //   const lateProvided = isProvided(isLate);
 //   const lateChanged = lateProvided && parseBool(isLate) !== Boolean(submission.isLate);
 //   const contentChanged = Boolean(file) || answerChanges.length > 0;
+//   if (contentChanged && (submission.variantId || submission.paperFile?.fileId)) doReset = true;
 
 //   if (!contentChanged && !lateChanged && !doReset && !adminNote) {
 //     throw new ApiError(400, "No changes were provided");
@@ -698,6 +710,7 @@
 //   adminUpdateSubmissionService,
 //   adminDeleteSubmissionService,
 // };
+
 
 
 
@@ -1250,7 +1263,15 @@ export const adminUpdateSubmissionService = async (
   try {
     if (newFile) submission.submissionFile = newFile;
     if (lateProvided) submission.isLate = parseBool(isLate);
-    if (doReset) resetGradingState(submission, assignment);
+    if (doReset) {
+      resetGradingState(submission, assignment);
+      // Paper submissions: a single-file paper without key / prompt goes
+      // back to "pending manual review" (multi-variant without key: awaiting).
+      if (submission.paperFile?.fileId) {
+        const fields = await variantMarkFields(submission.paperFile);
+        if (fields.gradingState) submission.gradingState = fields.gradingState;
+      }
+    }
 
     const now = new Date();
     submission.lastAdminModifiedBy = admin._id;

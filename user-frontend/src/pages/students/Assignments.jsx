@@ -1,5 +1,3 @@
-
-
 // import { useEffect, useState, useRef, useCallback } from "react";
 // import { Link } from "react-router-dom";
 // import {
@@ -28,6 +26,7 @@
 //   Lock,
 //   RefreshCw,
 //   PencilLine,
+//   ExternalLink,
 // } from "lucide-react";
 
 // import {
@@ -130,17 +129,18 @@
 //     graded: {
 //       cls: "bg-emerald-100 text-emerald-700 border border-emerald-200",
 //       icon: <CheckCheck size={11} />,
-//       label: "Graded",
+//       label: "Result ready",
 //     },
 //     approved: {
 //       cls: "bg-emerald-100 text-emerald-700 border border-emerald-200",
 //       icon: <CheckCheck size={11} />,
-//       label: "Approved",
+//       label: "Result ready",
 //     },
+//     // Checked by AI, waiting for the trainer's review.
 //     ai_reviewed: {
 //       cls: "bg-violet-100 text-violet-700 border border-violet-200",
 //       icon: <Clock size={11} />,
-//       label: "AI Reviewed",
+//       label: "Being checked",
 //     },
 //     resubmission_required: {
 //       cls: "bg-orange-100 text-orange-700 border border-orange-200",
@@ -155,7 +155,7 @@
 //     not_submitted: {
 //       cls: "bg-slate-100 text-slate-500 border border-slate-200",
 //       icon: <AlertCircle size={11} />,
-//       label: "Pending",
+//       label: "Not submitted",
 //     },
 //   };
 //   const { cls, icon, label } = map[safe] || map.not_submitted;
@@ -378,7 +378,7 @@
 
 // const SubmissionResult = ({ sub, assignment }) => {
 //   if (!sub) return null;
-//   const scoreData = formatScore(sub.totalScore, assignment?.totalMarks);
+//   const scoreData = formatScore(sub.totalScore, sub.variantTotalMarks ?? assignment?.totalMarks);
 //   const annotationCount = sub.annotations?.length || 0;
 //   const isGradedLike = ["graded", "ai_reviewed", "approved"].includes(
 //     sub.status,
@@ -392,6 +392,7 @@
 
 //   return (
 //     <div className="space-y-4">
+//       {/* {sub.paperFile?.url && <p className="text-xs text-slate-500">This submission remains linked to <a className="text-indigo-600 underline" href={sub.paperFile.url} target="_blank" rel="noreferrer">{sub.paperFile.originalName || "the original paper"}</a>. Any resubmission must answer that same paper.</p>}
 //       {["graded", "ai_reviewed", "approved"].includes(sub.status) &&
 //         assignment?._id && (
 //           <Link
@@ -551,7 +552,7 @@
 //             </div>
 //           ))}
 //         </div>
-//       )}
+//       )} */}
 //     </div>
 //   );
 // };
@@ -677,6 +678,47 @@
 // };
 
 // // ─── MAIN COMPONENT ───────────────────────────────────────────────────────────
+
+// // ─── SUBMISSION PROGRESS (learner-friendly) ────────────────────────────────────
+// // Not submitted → Submitted → Being checked → Result ready. Wording only: what
+// // the learner may see is decided by the existing result views.
+// const PROGRESS_STEPS = ["Submitted", "Being checked", "Result ready"];
+// const progressIndex = (status) =>
+//   ({ submitted: 0, ai_reviewed: 1, graded: 2, approved: 2 })[status] ?? -1;
+
+// const LearnerProgress = ({ status }) => {
+//   if (status === "resubmission_required") {
+//     return (
+//       <p className="text-xs text-orange-700 bg-orange-50 border border-orange-200 rounded-lg px-3 py-2">
+//         Your trainer has asked you to resubmit. See the feedback below.
+//       </p>
+//     );
+//   }
+//   const current = progressIndex(status);
+//   if (current < 0) return null;
+//   return (
+//     <ol className="flex items-center gap-1.5 text-xs" aria-label="Submission progress">
+//       {PROGRESS_STEPS.map((step, i) => (
+//         <li key={step} className="flex items-center gap-1.5">
+//           <span
+//             className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border ${
+//               i < current
+//                 ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+//                 : i === current
+//                   ? "bg-indigo-50 border-indigo-200 text-indigo-700 font-medium"
+//                   : "bg-slate-50 border-slate-200 text-slate-400"
+//             }`}
+//             aria-current={i === current ? "step" : undefined}
+//           >
+//             {i < current ? <CheckCheck size={11} /> : i === current ? <Clock size={11} /> : null}
+//             {step}
+//           </span>
+//           {i < PROGRESS_STEPS.length - 1 && <span className="w-3 h-px bg-slate-200" />}
+//         </li>
+//       ))}
+//     </ol>
+//   );
+// };
 
 // export default function Assignments() {
 //   const [assignments, setAssignments] = useState([]);
@@ -867,10 +909,11 @@
 //       if (currentMode === "file") {
 //         const fd = new FormData();
 //         fd.append("file", files[id]);
+//         if (a.file?.fileId) fd.append("variantId", a.file.fileId);
 //         result = await submitAssignment(id, fd);
 //       } else {
 //         const ans = Object.values(answers[id] || {});
-//         result = await submitAssignment(id, { answers: ans });
+//         result = await submitAssignment(id, { answers: ans, ...(a.file?.fileId ? { variantId: a.file.fileId } : {}) });
 //       }
 
 //       setAssignments((prev) =>
@@ -995,7 +1038,7 @@
 //             );
 //             const isPastDue = !!(a.dueDate && new Date() > new Date(a.dueDate));
 //             const scoreData = isGraded
-//               ? formatScore(sub?.totalScore, a.totalMarks)
+//               ? formatScore(sub?.totalScore, sub?.variantTotalMarks ?? a.totalMarks)
 //               : null;
 //             const localMode = getMode(a);
 //             const localError = errors[id];
@@ -1138,44 +1181,60 @@
 //                     {/* The learner's OWN assigned paper variant (the server
 //                         only ever returns the file assigned to this learner). */}
 //                     {a.file?.url && (
-//                       <button
-//                         type="button"
-//                         disabled={paperBusy === a._id}
-//                         onClick={() => downloadMyPaper(a)}
-//                         className="w-full text-left flex items-center gap-3 p-3 rounded-xl border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 transition-all group disabled:opacity-60"
-//                       >
-//                         <div className="w-9 h-9 rounded-lg bg-slate-100 group-hover:bg-indigo-100 flex items-center justify-center transition-colors">
-//                           {paperBusy === a._id ? (
-//                             <Loader2 size={16} className="animate-spin text-indigo-600" />
-//                           ) : (
-//                             <Download
-//                               size={16}
-//                               className="text-slate-500 group-hover:text-indigo-600"
-//                             />
-//                           )}
+//                       <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl border border-indigo-100 bg-indigo-50/40">
+//                         <div className="flex items-center gap-3 min-w-0 flex-1">
+//                           <div className="w-9 h-9 rounded-lg bg-white border border-indigo-100 flex items-center justify-center flex-shrink-0">
+//                             <FileText size={16} className="text-indigo-600" />
+//                           </div>
+//                           <div className="min-w-0">
+//                             <p className="text-xs text-slate-500">Your paper</p>
+//                             <p className="text-sm font-semibold text-slate-800 truncate">
+//                               {a.file.label || a.file.originalName || "Assessment paper"}
+//                             </p>
+//                             <p className="text-xs text-slate-400">
+//                               Download it, complete every question, then upload your completed paper below.
+//                             </p>
+//                           </div>
 //                         </div>
-//                         <div className="min-w-0 flex-1">
-//                           <p className="text-sm font-medium text-slate-700 truncate">
-//                             Download Your Paper ({a.file.originalName || "File"}
-//                             )
-//                           </p>
-//                           <p className="text-xs text-indigo-500">
-//                             Download & complete →
-//                           </p>
+//                         <div className="flex gap-2 flex-shrink-0">
+//                           <a
+//                             href={a.file.url}
+//                             target="_blank"
+//                             rel="noreferrer"
+//                             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+//                           >
+//                             <ExternalLink size={13} /> View
+//                           </a>
+//                           <button
+//                             type="button"
+//                             disabled={paperBusy === a._id}
+//                             onClick={() => downloadMyPaper(a)}
+//                             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60"
+//                           >
+//                             {paperBusy === a._id ? (
+//                               <Loader2 size={13} className="animate-spin" />
+//                             ) : (
+//                               <Download size={13} />
+//                             )}
+//                             Download
+//                           </button>
 //                         </div>
-//                       </button>
+//                       </div>
 //                     )}
 //                     {!a.file?.url && a.paperStatus === "unavailable" && (
 //                       <div className="flex items-start gap-3 p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800">
 //                         <Clock size={16} className="mt-0.5 flex-shrink-0" />
 //                         <div className="text-sm">
-//                           <p className="font-medium">Your paper isn't ready yet</p>
+//                           <p className="font-medium">No paper assigned to you yet</p>
 //                           <p className="text-xs text-amber-700 mt-0.5">
-//                             A paper hasn't been assigned to you for this item yet. Please check
-//                             back later or contact your tutor.
+//                             Your paper will appear here as soon as it is ready. Please check back later, or contact your trainer if this
+//                             doesn't change.
 //                           </p>
 //                         </div>
 //                       </div>
+//                     )}
+//                     {hasSubmission && (
+//                       <LearnerProgress status={a.submissionStatus} />
 //                     )}
 //                     {paperErrors[a._id] && (
 //                       <p className="text-xs text-red-600 flex items-center gap-1.5">
@@ -1428,9 +1487,6 @@
 
 
 
-
-
-
 import { useEffect, useState, useRef, useCallback } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -1459,6 +1515,7 @@ import {
   Lock,
   RefreshCw,
   PencilLine,
+  ExternalLink,
 } from "lucide-react";
 
 import {
@@ -1561,17 +1618,18 @@ const StatusBadge = ({ status, isLate }) => {
     graded: {
       cls: "bg-emerald-100 text-emerald-700 border border-emerald-200",
       icon: <CheckCheck size={11} />,
-      label: "Graded",
+      label: "Result ready",
     },
     approved: {
       cls: "bg-emerald-100 text-emerald-700 border border-emerald-200",
       icon: <CheckCheck size={11} />,
-      label: "Approved",
+      label: "Result ready",
     },
+    // Checked by AI, waiting for the trainer's review.
     ai_reviewed: {
       cls: "bg-violet-100 text-violet-700 border border-violet-200",
       icon: <Clock size={11} />,
-      label: "AI Reviewed",
+      label: "Being checked",
     },
     resubmission_required: {
       cls: "bg-orange-100 text-orange-700 border border-orange-200",
@@ -1586,7 +1644,7 @@ const StatusBadge = ({ status, isLate }) => {
     not_submitted: {
       cls: "bg-slate-100 text-slate-500 border border-slate-200",
       icon: <AlertCircle size={11} />,
-      label: "Pending",
+      label: "Not submitted",
     },
   };
   const { cls, icon, label } = map[safe] || map.not_submitted;
@@ -1823,7 +1881,7 @@ const SubmissionResult = ({ sub, assignment }) => {
 
   return (
     <div className="space-y-4">
-      {sub.paperFile?.url && <p className="text-xs text-slate-500">This submission remains linked to <a className="text-indigo-600 underline" href={sub.paperFile.url} target="_blank" rel="noreferrer">{sub.paperFile.originalName || "the original paper"}</a>. Any resubmission must answer that same paper.</p>}
+      {/* {sub.paperFile?.url && <p className="text-xs text-slate-500">This submission remains linked to <a className="text-indigo-600 underline" href={sub.paperFile.url} target="_blank" rel="noreferrer">{sub.paperFile.originalName || "the original paper"}</a>. Any resubmission must answer that same paper.</p>}
       {["graded", "ai_reviewed", "approved"].includes(sub.status) &&
         assignment?._id && (
           <Link
@@ -1836,7 +1894,7 @@ const SubmissionResult = ({ sub, assignment }) => {
 
       {isGradedLike && scoreData && (
         <div className="flex items-center gap-4 p-4 rounded-xl bg-gradient-to-r from-slate-50 to-white border border-slate-200">
-          <ScoreRing pct={scoreData.pct} />
+          {scoreData.total > 0 && <ScoreRing pct={scoreData.pct} />}
           <div className="flex-1">
             <p className="text-xs text-slate-400 font-medium uppercase tracking-wide">
               Your Score
@@ -1845,7 +1903,7 @@ const SubmissionResult = ({ sub, assignment }) => {
               {scoreData.score}
               <span className="text-slate-400 text-lg font-normal">
                 {" "}
-                / {scoreData.total}
+                {scoreData.total > 0 ? `/ ${scoreData.total}` : "marks"}
               </span>
             </p>
           </div>
@@ -1983,7 +2041,7 @@ const SubmissionResult = ({ sub, assignment }) => {
             </div>
           ))}
         </div>
-      )}
+      )} */}
     </div>
   );
 };
@@ -2109,6 +2167,47 @@ const ReplaceSubmissionPanel = ({
 };
 
 // ─── MAIN COMPONENT ───────────────────────────────────────────────────────────
+
+// ─── SUBMISSION PROGRESS (learner-friendly) ────────────────────────────────────
+// Not submitted → Submitted → Being checked → Result ready. Wording only: what
+// the learner may see is decided by the existing result views.
+const PROGRESS_STEPS = ["Submitted", "Being checked", "Result ready"];
+const progressIndex = (status) =>
+  ({ submitted: 0, ai_reviewed: 1, graded: 2, approved: 2 })[status] ?? -1;
+
+const LearnerProgress = ({ status }) => {
+  if (status === "resubmission_required") {
+    return (
+      <p className="text-xs text-orange-700 bg-orange-50 border border-orange-200 rounded-lg px-3 py-2">
+        Your trainer has asked you to resubmit. See the feedback below.
+      </p>
+    );
+  }
+  const current = progressIndex(status);
+  if (current < 0) return null;
+  return (
+    <ol className="flex items-center gap-1.5 text-xs" aria-label="Submission progress">
+      {PROGRESS_STEPS.map((step, i) => (
+        <li key={step} className="flex items-center gap-1.5">
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border ${
+              i < current
+                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                : i === current
+                  ? "bg-indigo-50 border-indigo-200 text-indigo-700 font-medium"
+                  : "bg-slate-50 border-slate-200 text-slate-400"
+            }`}
+            aria-current={i === current ? "step" : undefined}
+          >
+            {i < current ? <CheckCheck size={11} /> : i === current ? <Clock size={11} /> : null}
+            {step}
+          </span>
+          {i < PROGRESS_STEPS.length - 1 && <span className="w-3 h-px bg-slate-200" />}
+        </li>
+      ))}
+    </ol>
+  );
+};
 
 export default function Assignments() {
   const [assignments, setAssignments] = useState([]);
@@ -2542,10 +2641,10 @@ export default function Assignments() {
                       )}
                       {isGraded && scoreData && (
                         <span
-                          className={`flex items-center gap-1 text-xs font-medium ${getScoreColor(scoreData.pct).text}`}
+                          className={`flex items-center gap-1 text-xs font-medium ${scoreData.total > 0 ? getScoreColor(scoreData.pct).text : "text-slate-600"}`}
                         >
                           <Award size={11} />
-                          {scoreData.score}/{scoreData.total}
+                          {scoreData.total > 0 ? `${scoreData.score}/${scoreData.total}` : `${scoreData.score} marks`}
                         </span>
                       )}
                       {isGraded && annotationCount > 0 && (
@@ -2571,44 +2670,60 @@ export default function Assignments() {
                     {/* The learner's OWN assigned paper variant (the server
                         only ever returns the file assigned to this learner). */}
                     {a.file?.url && (
-                      <button
-                        type="button"
-                        disabled={paperBusy === a._id}
-                        onClick={() => downloadMyPaper(a)}
-                        className="w-full text-left flex items-center gap-3 p-3 rounded-xl border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 transition-all group disabled:opacity-60"
-                      >
-                        <div className="w-9 h-9 rounded-lg bg-slate-100 group-hover:bg-indigo-100 flex items-center justify-center transition-colors">
-                          {paperBusy === a._id ? (
-                            <Loader2 size={16} className="animate-spin text-indigo-600" />
-                          ) : (
-                            <Download
-                              size={16}
-                              className="text-slate-500 group-hover:text-indigo-600"
-                            />
-                          )}
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl border border-indigo-100 bg-indigo-50/40">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="w-9 h-9 rounded-lg bg-white border border-indigo-100 flex items-center justify-center flex-shrink-0">
+                            <FileText size={16} className="text-indigo-600" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs text-slate-500">Your paper</p>
+                            <p className="text-sm font-semibold text-slate-800 truncate">
+                              {a.file.label || a.file.originalName || "Assessment paper"}
+                            </p>
+                            <p className="text-xs text-slate-400">
+                              Download it, complete every question, then upload your completed paper below.
+                            </p>
+                          </div>
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-slate-700 truncate">
-                            Download Your Paper ({a.file.originalName || "File"}
-                            )
-                          </p>
-                          <p className="text-xs text-indigo-500">
-                            Download & complete →
-                          </p>
+                        <div className="flex gap-2 flex-shrink-0">
+                          <a
+                            href={a.file.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+                          >
+                            <ExternalLink size={13} /> View
+                          </a>
+                          <button
+                            type="button"
+                            disabled={paperBusy === a._id}
+                            onClick={() => downloadMyPaper(a)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60"
+                          >
+                            {paperBusy === a._id ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                              <Download size={13} />
+                            )}
+                            Download
+                          </button>
                         </div>
-                      </button>
+                      </div>
                     )}
                     {!a.file?.url && a.paperStatus === "unavailable" && (
                       <div className="flex items-start gap-3 p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800">
                         <Clock size={16} className="mt-0.5 flex-shrink-0" />
                         <div className="text-sm">
-                          <p className="font-medium">Your paper isn't ready yet</p>
+                          <p className="font-medium">No paper assigned to you yet</p>
                           <p className="text-xs text-amber-700 mt-0.5">
-                            A paper hasn't been assigned to you for this item yet. Please check
-                            back later or contact your tutor.
+                            Your paper will appear here as soon as it is ready. Please check back later, or contact your trainer if this
+                            doesn't change.
                           </p>
                         </div>
                       </div>
+                    )}
+                    {hasSubmission && (
+                      <LearnerProgress status={a.submissionStatus} />
                     )}
                     {paperErrors[a._id] && (
                       <p className="text-xs text-red-600 flex items-center gap-1.5">

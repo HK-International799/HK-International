@@ -1,3 +1,5 @@
+
+
 // import multer from "multer";
 // import ApiError from "../utils/ApiError.js";
 
@@ -6,10 +8,17 @@
 //   if (err instanceof multer.MulterError) {
 //     if (err.code === "LIMIT_FILE_SIZE") {
 //       err = new ApiError(413, "File is too large.");
+//     } else if (err.code === "LIMIT_FILE_COUNT") {
+//       err = new ApiError(400, "Too many files in one upload.");
 //     } else if (err.code === "LIMIT_UNEXPECTED_FILE") {
+//       // Paper-variant uploads use the multi-file field "files"; every other
+//       // upload route uses the single field "file".
+//       const expected = req.originalUrl?.includes("/paper-assignments/")
+//         ? "files"
+//         : "file";
 //       err = new ApiError(
 //         400,
-//         `Unexpected file field: "${err.field}". Expected field name "file".`
+//         `Unexpected file field: "${err.field}". Expected field name "${expected}".`
 //       );
 //     } else {
 //       err = new ApiError(400, err.message || "File upload error.");
@@ -62,6 +71,8 @@
 
 
 
+
+
 import multer from "multer";
 import ApiError from "../utils/ApiError.js";
 
@@ -72,6 +83,8 @@ const errorMiddleware = (err, req, res, _next) => {
       err = new ApiError(413, "File is too large.");
     } else if (err.code === "LIMIT_FILE_COUNT") {
       err = new ApiError(400, "Too many files in one upload.");
+    } else if (err.code === "LIMIT_UNEXPECTED_FILE" && err.field === "variantFiles") {
+      err = new ApiError(400, "Too many variant PDFs in one save. Remove some and add them later.");
     } else if (err.code === "LIMIT_UNEXPECTED_FILE") {
       // Paper-variant uploads use the multi-file field "files"; every other
       // upload route uses the single field "file".
@@ -125,6 +138,7 @@ const errorMiddleware = (err, req, res, _next) => {
   res.status(statusCode).json({
     success: false,
     message,
+    ...(err.isOperational && err.details !== undefined && { details: err.details }),
     ...(process.env.NODE_ENV !== "production" && { stack: err.stack }),
   });
 };

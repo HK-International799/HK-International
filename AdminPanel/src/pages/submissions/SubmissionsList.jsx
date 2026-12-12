@@ -29,7 +29,18 @@
 //   Download,
 //   Sparkles,
 //   ShieldCheck,
+//   Upload,
+//   Pencil,
+//   FileUp,
+//   Trash2,
+//   X,
 // } from "lucide-react";
+// import AdminSubmissionModal from "./components/AdminSubmissionModal";
+// import DeleteSubmissionModal from "./components/DeleteSubmissionModal";
+// import { useAdminAuth } from "../../contexts/AdminAuthContext";
+
+// // Server allows these admin-only submission actions for these roles.
+// const SUBMISSION_ADMIN_ROLES = ["admin", "super_admin"];
 
 // // Blob-forced download — preserves original filename (avoids Cloudinary hash)
 // const triggerDownload = async (url, filename) => {
@@ -70,6 +81,43 @@
 //   const [totalPages, setTotalPages] = useState(1);
 //   const [total, setTotal] = useState(0);
 //   const LIMIT = 15;
+
+//   // ── Admin management of submissions ───────────────────────────────────
+//   const { user } = useAdminAuth();
+//   const canManage = SUBMISSION_ADMIN_ROLES.includes(user?.role);
+//   const [manageModal, setManageModal] = useState(null); // { mode, submissionId?, focusFile? }
+//   const [deleteTarget, setDeleteTarget] = useState(null);
+//   const [notice, setNotice] = useState("");
+
+//   useEffect(() => {
+//     if (!notice) return undefined;
+//     const t = setTimeout(() => setNotice(""), 6000);
+//     return () => clearTimeout(t);
+//   }, [notice]);
+
+//   const handleManageSaved = (result, kind) => {
+//     setManageModal(null);
+//     const who = result?.studentId?.name || "the learner";
+//     const what = result?.assignmentId?.title ? ` on “${result.assignmentId.title}”` : "";
+//     setNotice(
+//       kind === "created"
+//         ? `Submission uploaded for ${who}${what}.`
+//         : kind === "replaced"
+//           ? `Submission file replaced for ${who}${what}.`
+//           : `Submission updated for ${who}${what}.`,
+//     );
+//     load();
+//   };
+
+//   const handleDeleted = (sub) => {
+//     setDeleteTarget(null);
+//     setNotice(
+//       `Submission of ${sub?.studentId?.name || "the learner"} on “${sub?.assignmentId?.title || "the assessment"}” was deleted.`,
+//     );
+//     // Deleting the last row of a page → step back a page.
+//     if (submissions.length === 1 && page > 1) setPage((p) => p - 1);
+//     else load();
+//   };
 
 //   useEffect(() => {
 //     load();
@@ -179,6 +227,15 @@
 //     return <Badge variant="warning">Not Submitted</Badge>;
 //   };
 
+//   // Multi-variant paper grading state (AI grading pipeline).
+//   const getGradingStateBadge = (r) => {
+//     if (r.gradingState === "awaiting_grading_setup") return <Badge variant="warning">Awaiting answer key</Badge>;
+//     if (r.gradingState === "failed") return <Badge variant="danger">AI grading failed</Badge>;
+//     if (r.gradingState === "running") return <Badge variant="primary">AI grading…</Badge>;
+//     if (r.needsHumanReview && !["graded", "approved"].includes(r.status)) return <Badge variant="warning">Needs review</Badge>;
+//     return null;
+//   };
+
 //   const getPassFailBadge = (s) => {
 //     if (s === "pass") return <Badge variant="success">Pass</Badge>;
 //     if (s === "fail") return <Badge variant="danger">Fail</Badge>;
@@ -210,7 +267,28 @@
 //       key: "student",
 //       label: "Student",
 //       render: (r) => (
-//         <p className="font-medium text-gray-800">{r.studentId?.name || "—"}</p>
+//         <div>
+//           <p className="font-medium text-gray-800">{r.studentId?.name || "—"}</p>
+//           {r.submittedByAdmin ? (
+//             <span
+//               className="inline-flex items-center gap-1 mt-1 text-[11px] font-medium text-indigo-700 bg-indigo-50 rounded-full px-2 py-0.5"
+//               title={`Uploaded by ${r.adminSubmittedBy?.name || "an administrator"}${
+//                 r.adminSubmittedAt ? ` on ${new Date(r.adminSubmittedAt).toLocaleString("en-GB")}` : ""
+//               }`}
+//             >
+//               <ShieldCheck size={10} /> Admin upload
+//             </span>
+//           ) : r.lastAdminModifiedAt ? (
+//             <span
+//               className="inline-flex items-center gap-1 mt-1 text-[11px] font-medium text-orange-700 bg-orange-50 rounded-full px-2 py-0.5"
+//               title={`Last changed by ${r.lastAdminModifiedBy?.name || "an administrator"} on ${new Date(
+//                 r.lastAdminModifiedAt,
+//               ).toLocaleString("en-GB")}`}
+//             >
+//               <Pencil size={10} /> Edited by admin
+//             </span>
+//           ) : null}
+//         </div>
 //       ),
 //     },
 //     {
@@ -311,7 +389,17 @@
 //     {
 //       key: "status",
 //       label: "Status",
-//       render: (r) => getStatusBadge(r.status),
+//       render: (r) => (
+//         <div className="flex flex-col items-start gap-1">
+//           {getStatusBadge(r.status)}
+//           {getGradingStateBadge(r)}
+//           {r.paperFile?.originalName && (
+//             <span className="text-[11px] text-gray-400 truncate max-w-[180px]" title={r.paperFile.originalName}>
+//               {r.paperFile.originalName}
+//             </span>
+//           )}
+//         </div>
+//       ),
 //     },
 //     {
 //       key: "passFail",
@@ -340,16 +428,49 @@
 //       key: "actions",
 //       label: "",
 //       render: (r) => (
-//         <Button
-//           variant="secondary"
-//           onClick={(e) => {
-//             e.stopPropagation();
-//             navigate(`/admin/submissions/${r._id}/review`);
-//           }}
-//         >
-//           <Eye size={14} />
-//           {["graded", "approved"].includes(r.status) ? "View" : "Review"}
-//         </Button>
+//         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+//           <Button
+//             variant="secondary"
+//             onClick={(e) => {
+//               e.stopPropagation();
+//               navigate(`/admin/submissions/${r._id}/review`);
+//             }}
+//           >
+//             <Eye size={14} />
+//             {["graded", "approved"].includes(r.status) ? "View" : "Review"}
+//           </Button>
+//           {canManage && (
+//             <>
+//               <button
+//                 type="button"
+//                 onClick={() => setManageModal({ mode: "edit", submissionId: r._id })}
+//                 className="p-1.5 rounded-lg hover:bg-indigo-50 text-indigo-600"
+//                 title="Edit submission"
+//                 aria-label="Edit submission"
+//               >
+//                 <Pencil size={15} />
+//               </button>
+//               <button
+//                 type="button"
+//                 onClick={() => setManageModal({ mode: "edit", submissionId: r._id, focusFile: true })}
+//                 className="p-1.5 rounded-lg hover:bg-indigo-50 text-indigo-600"
+//                 title={r.submissionFile?.url ? "Replace submission file" : "Attach a PDF"}
+//                 aria-label="Replace submission file"
+//               >
+//                 <FileUp size={15} />
+//               </button>
+//               <button
+//                 type="button"
+//                 onClick={() => setDeleteTarget(r)}
+//                 className="p-1.5 rounded-lg hover:bg-red-50 text-red-500"
+//                 title="Delete submission"
+//                 aria-label="Delete submission"
+//               >
+//                 <Trash2 size={15} />
+//               </button>
+//             </>
+//           )}
+//         </div>
 //       ),
 //     },
 //   ];
@@ -361,13 +482,33 @@
 //           title={assignment ? `Submissions — ${assignment.title}` : "All Submissions"}
 //           subtitle={`${total} total submission${total !== 1 ? "s" : ""}`}
 //           actions={
-//             assignmentId ? (
-//               <Button variant="secondary" onClick={() => navigate(-1)}>
-//                 <ArrowLeft size={15} /> Back
-//               </Button>
+//             assignmentId || canManage ? (
+//               <>
+//                 {canManage && (
+//                   <Button onClick={() => setManageModal({ mode: "create" })}>
+//                     <Upload size={15} /> Upload Submission
+//                   </Button>
+//                 )}
+//                 {assignmentId && (
+//                   <Button variant="secondary" onClick={() => navigate(-1)}>
+//                     <ArrowLeft size={15} /> Back
+//                   </Button>
+//                 )}
+//               </>
 //             ) : null
 //           }
 //         />
+
+//         {notice && (
+//           <div className="flex items-center justify-between gap-3 mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700" role="status">
+//             <span className="flex items-center gap-2">
+//               <CheckCircle size={16} /> {notice}
+//             </span>
+//             <button type="button" onClick={() => setNotice("")} className="p-1 text-emerald-600 hover:text-emerald-800" aria-label="Dismiss">
+//               <X size={14} />
+//             </button>
+//           </div>
+//         )}
 
 //         {/* Quick stats */}
 //         {submissions.length > 0 && (
@@ -498,14 +639,30 @@
 //             )}
 //           </>
 //         )}
+
+//         {canManage && (
+//           <>
+//             <AdminSubmissionModal
+//               open={Boolean(manageModal)}
+//               mode={manageModal?.mode}
+//               submissionId={manageModal?.submissionId}
+//               focusFile={manageModal?.focusFile}
+//               defaultAssignmentId={assignmentId}
+//               onClose={() => setManageModal(null)}
+//               onSaved={handleManageSaved}
+//             />
+//             <DeleteSubmissionModal
+//               open={Boolean(deleteTarget)}
+//               submission={deleteTarget}
+//               onClose={() => setDeleteTarget(null)}
+//               onDeleted={handleDeleted}
+//             />
+//           </>
+//         )}
 //       </div>
 //     </AdminLayout>
 //   );
 // }
-
-
-
-
 
 
 
@@ -738,6 +895,16 @@ export default function SubmissionsList() {
     return <Badge variant="warning">Not Submitted</Badge>;
   };
 
+  // Multi-variant paper grading state (AI grading pipeline).
+  const getGradingStateBadge = (r) => {
+    if (r.gradingState === "awaiting_grading_setup") return <Badge variant="warning">Awaiting answer key</Badge>;
+    if (r.gradingState === "pending_manual_review") return <Badge variant="warning">Pending manual review</Badge>;
+    if (r.gradingState === "failed") return <Badge variant="danger">AI grading failed</Badge>;
+    if (r.gradingState === "running") return <Badge variant="primary">AI grading…</Badge>;
+    if (r.needsHumanReview && !["graded", "approved"].includes(r.status)) return <Badge variant="warning">Needs review</Badge>;
+    return null;
+  };
+
   const getPassFailBadge = (s) => {
     if (s === "pass") return <Badge variant="success">Pass</Badge>;
     if (s === "fail") return <Badge variant="danger">Fail</Badge>;
@@ -891,7 +1058,17 @@ export default function SubmissionsList() {
     {
       key: "status",
       label: "Status",
-      render: (r) => getStatusBadge(r.status),
+      render: (r) => (
+        <div className="flex flex-col items-start gap-1">
+          {getStatusBadge(r.status)}
+          {getGradingStateBadge(r)}
+          {(r.paperLabel || r.paperFile?.originalName) && (
+            <span className="text-[11px] text-gray-400 truncate max-w-[180px]" title={r.paperFile?.originalName || r.paperLabel}>
+              {r.paperLabel || r.paperFile.originalName}
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       key: "passFail",

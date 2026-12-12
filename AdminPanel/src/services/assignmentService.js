@@ -1,6 +1,5 @@
 
 
-
 // import api from "./api";
 
 // // ─── Assignments ─────────────────────────────────────────────
@@ -62,6 +61,9 @@
 // export const gradeSubmission = async (id, payload) => {
 //   const body = {
 //     totalScore: payload.totalScore,
+//     reason: payload.reason,
+//     reviewConfirmed: payload.reviewConfirmed,
+//     variantQuestionGrades: payload.variantQuestionGrades,
 //     feedback: payload.feedback || "",
 //     questionGrades: payload.questionGrades || [],
 //     reviewAnnotations: payload.reviewAnnotations || [],
@@ -89,13 +91,13 @@
 
 // // ─── MODULE 5 — AI Grading ─────────────────────────────────────
 
-// export const aiGradeText = async (submissionId) => {
-//   const res = await api.post(`/submissions/${submissionId}/ai-grade-text`);
+// export const aiGradeText = async (submissionId, reason) => {
+//   const res = await api.post(`/submissions/${submissionId}/ai-grade-text`, { reason });
 //   return res.data.data;
 // };
 
-// export const aiReviewProject = async (submissionId) => {
-//   const res = await api.post(`/submissions/${submissionId}/ai-review-project`);
+// export const aiReviewProject = async (submissionId, reason) => {
+//   const res = await api.post(`/submissions/${submissionId}/ai-review-project`, { reason });
 //   return res.data.data;
 // };
 
@@ -158,9 +160,6 @@
 
 
 
-
-
-
 import api from "./api";
 
 // ─── Assignments ─────────────────────────────────────────────
@@ -175,18 +174,22 @@ export const getAssignmentById = async (id) => {
   return res.data.data;
 };
 
-export const createAssignment = async (payload) => {
+// `options.onUploadProgress` (optional): progress of the one-request save
+// that carries every variant PDF.
+export const createAssignment = async (payload, options = {}) => {
   const isFormData = payload instanceof FormData;
   const res = await api.post("/assignments", payload, {
     headers: isFormData ? { "Content-Type": "multipart/form-data" } : {},
+    ...(options.onUploadProgress && { onUploadProgress: options.onUploadProgress, timeout: 0 }),
   });
   return res.data.data;
 };
 
-export const updateAssignment = async (id, payload) => {
+export const updateAssignment = async (id, payload, options = {}) => {
   const isFormData = payload instanceof FormData;
   const res = await api.put(`/assignments/${id}`, payload, {
     headers: isFormData ? { "Content-Type": "multipart/form-data" } : {},
+    ...(options.onUploadProgress && { onUploadProgress: options.onUploadProgress, timeout: 0 }),
   });
   return res.data.data;
 };

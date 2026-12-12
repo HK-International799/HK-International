@@ -1,3 +1,5 @@
+
+
 // import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // import {
 //   Upload,
@@ -15,7 +17,9 @@
 //   Search,
 //   UserPlus,
 //   RefreshCw,
+//   KeyRound,
 // } from "lucide-react";
+// import AnswerKeyModal from "./AnswerKeyModal";
 // import { Modal, Button, Badge } from "../ui";
 // import {
 //   getSlotFiles,
@@ -126,7 +130,9 @@
 //    Files tab
 // ───────────────────────────────────────────────────────── */
 
-// function FilesTab({ assignmentId, data, reload, toast, confirm, onChanged }) {
+// function FilesTab({ assignmentId, data, reload, toast, confirm, onChanged, canManageLearners }) {
+//   // Variant whose Answer Key modal is open (replaces the old multi-tab grading panel).
+//   const [keyFileId, setKeyFileId] = useState(null);
 //   const [queue, setQueue] = useState([]); // { id, file, progress, status, error }
 //   const [busy, setBusy] = useState(false);
 //   const [rowBusy, setRowBusy] = useState(null);
@@ -263,6 +269,24 @@
 
 //   return (
 //     <div className="space-y-5">
+//       {data?.stats?.unreadyActive > 0 && (
+//         <p className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
+//           Some active papers have no answer key. They are excluded from random assignment until a key is saved.
+//         </p>
+//       )}
+//       {canManageLearners && keyFileId && (
+//         <AnswerKeyModal
+//           open
+//           assignmentId={assignmentId}
+//           file={(data?.files || []).find((f) => f._id === keyFileId) || { _id: keyFileId }}
+//           toast={toast}
+//           onClose={() => setKeyFileId(null)}
+//           onSaved={() => {
+//             reload();
+//             onChanged?.();
+//           }}
+//         />
+//       )}
 //       <div className="flex flex-wrap gap-2 text-xs">
 //         <Badge variant="primary">
 //           {nonDeleted} / {limits.maxFiles} files
@@ -393,7 +417,21 @@
 //                           {f.originalName}
 //                         </span>
 //                         {f.isLegacy && <Badge variant="accent">Original</Badge>}
+//                         {!f.isDeleted && (
+//                           <Badge variant={f.gradingStatus === "ready" ? "success" : "warning"}>
+//                             {f.gradingStatus === "ready" ? "Key ✓" : "No key"}
+//                           </Badge>
+//                         )}
 //                         {f.isDeleted && <FileStateBadge state="deleted" />}
+//                         {canManageLearners && !f.isDeleted && (
+//                           <button
+//                             type="button"
+//                             className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 whitespace-nowrap"
+//                             onClick={() => setKeyFileId(f._id)}
+//                           >
+//                             <KeyRound size={12} /> Answer Key
+//                           </button>
+//                         )}
 //                       </div>
 //                     </td>
 //                     <td className="px-4 py-2.5 hidden sm:table-cell text-gray-500">
@@ -414,12 +452,12 @@
 //                         <button
 //                           role="switch"
 //                           aria-checked={f.isActive}
-//                           disabled={rowBusy === f._id}
+//                           disabled={rowBusy === f._id || (!f.isActive && f.gradingStatus !== "ready")}
 //                           onClick={() => toggleActive(f)}
 //                           title={
 //                             f.isActive
 //                               ? "Active — used for new assignments"
-//                               : "Inactive — excluded from new assignments"
+//                               : f.gradingStatus !== "ready" ? "Add an answer key before activating this paper" : "Inactive — excluded from new assignments"
 //                           }
 //                           className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${
 //                             f.isActive ? "bg-emerald-500" : "bg-gray-300"
@@ -1096,6 +1134,7 @@
 //             toast={toast}
 //             confirm={confirm}
 //             onChanged={onChanged}
+//             canManageLearners={canManageLearners}
 //           />
 //         ) : (
 //           <LearnersTab
@@ -1117,6 +1156,11 @@
 
 
 
+
+
+
+
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Upload,
@@ -1134,8 +1178,9 @@ import {
   Search,
   UserPlus,
   RefreshCw,
+  KeyRound,
 } from "lucide-react";
-import VariantGradingPanel from "./VariantGradingPanel";
+import AnswerKeyModal from "./AnswerKeyModal";
 import { Modal, Button, Badge } from "../ui";
 import {
   getSlotFiles,
@@ -1247,7 +1292,8 @@ export function PdfDropZone({ onFiles, disabled, hint }) {
 ───────────────────────────────────────────────────────── */
 
 function FilesTab({ assignmentId, data, reload, toast, confirm, onChanged, canManageLearners }) {
-  const [gradingFile, setGradingFile] = useState(null);
+  // Variant whose Answer Key modal is open (replaces the old multi-tab grading panel).
+  const [keyFileId, setKeyFileId] = useState(null);
   const [queue, setQueue] = useState([]); // { id, file, progress, status, error }
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState(null);
@@ -1381,11 +1427,36 @@ function FilesTab({ assignmentId, data, reload, toast, confirm, onChanged, canMa
   };
 
   const files = data?.files || [];
+  // Single-file assignment: the one file goes to every learner; the Active
+  // switch and the answer-key rule only matter once there are 2+ variants.
+  const singleFile = !!data?.singleFile;
 
   return (
     <div className="space-y-5">
-      {data?.stats?.unreadyActive > 0 && <p className="text-xs text-red-700">Some active variants have incomplete grading setup. They are excluded from assignment.</p>}
-      {canManageLearners && gradingFile && (data?.files || []).some(f => f._id === gradingFile) && <VariantGradingPanel key={gradingFile} assignmentId={assignmentId} file={data.files.find(f => f._id === gradingFile)} toast={toast} onChanged={() => { reload(); onChanged?.(); }}/>}
+      {singleFile && nonDeleted === 1 && (
+        <p className="text-xs text-indigo-800 bg-indigo-50/60 border border-indigo-100 rounded-xl px-3 py-2">
+          Single paper file: it is given to every enrolled learner automatically. The answer key and AI prompt are optional — without them,
+          submissions are marked “Pending manual review”. The Active switch is only used once you upload more variants.
+        </p>
+      )}
+      {data?.stats?.unreadyActive > 0 && (
+        <p className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
+          Some active papers have no answer key. They are excluded from random assignment until a key is saved.
+        </p>
+      )}
+      {canManageLearners && keyFileId && (
+        <AnswerKeyModal
+          open
+          assignmentId={assignmentId}
+          file={(data?.files || []).find((f) => f._id === keyFileId) || { _id: keyFileId }}
+          toast={toast}
+          onClose={() => setKeyFileId(null)}
+          onSaved={() => {
+            reload();
+            onChanged?.();
+          }}
+        />
+      )}
       <div className="flex flex-wrap gap-2 text-xs">
         <Badge variant="primary">
           {nonDeleted} / {limits.maxFiles} files
@@ -1515,10 +1586,27 @@ function FilesTab({ assignmentId, data, reload, toast, confirm, onChanged, canMa
                         >
                           {f.originalName}
                         </span>
-                        {f.isLegacy && <Badge variant="accent">Original</Badge>}
-                        <Badge variant={f.gradingStatus === "ready" ? "success" : "default"}>{f.gradingStatus || "draft"}</Badge>
+                        {(f.isLegacy || (singleFile && !f.isDeleted)) && <Badge variant="accent">Original</Badge>}
+                        {!f.isDeleted && !singleFile && (
+                          <Badge variant={(f.hasAnswerKey ?? f.gradingStatus === "ready") ? "success" : "warning"}>
+                            {(f.hasAnswerKey ?? f.gradingStatus === "ready") ? "Key ✓" : "No key"}
+                          </Badge>
+                        )}
+                        {!f.isDeleted && singleFile && (
+                          <Badge variant={f.gradingMode === "manual" ? "warning" : "primary"}>
+                            {f.gradingMode === "manual" ? "Manual review" : "AI grading"}
+                          </Badge>
+                        )}
                         {f.isDeleted && <FileStateBadge state="deleted" />}
-                        {canManageLearners && <button type="button" className="text-xs text-indigo-600" onClick={() => setGradingFile(f._id)}>Grading</button>}
+                        {canManageLearners && !f.isDeleted && (
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 whitespace-nowrap"
+                            onClick={() => setKeyFileId(f._id)}
+                          >
+                            <KeyRound size={12} /> Answer Key
+                          </button>
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-2.5 hidden sm:table-cell text-gray-500">
@@ -1535,16 +1623,20 @@ function FilesTab({ assignmentId, data, reload, toast, confirm, onChanged, canMa
                     <td className="px-4 py-2.5">
                       {f.isDeleted ? (
                         <span className="text-xs">—</span>
+                      ) : singleFile ? (
+                        <span className="text-xs text-emerald-700 whitespace-nowrap" title="Single-file assignment: every learner gets this file">
+                          All learners
+                        </span>
                       ) : (
                         <button
                           role="switch"
                           aria-checked={f.isActive}
-                          disabled={rowBusy === f._id || (!f.isActive && f.gradingStatus !== "ready")}
+                          disabled={rowBusy === f._id || (!f.isActive && !(f.hasAnswerKey ?? f.gradingStatus === "ready"))}
                           onClick={() => toggleActive(f)}
                           title={
                             f.isActive
                               ? "Active — used for new assignments"
-                              : f.gradingStatus !== "ready" ? "Complete grading setup first" : "Inactive — excluded from new assignments"
+                              : !(f.hasAnswerKey ?? f.gradingStatus === "ready") ? "Add an answer key before activating this paper" : "Inactive — excluded from new assignments"
                           }
                           className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${
                             f.isActive ? "bg-emerald-500" : "bg-gray-300"

@@ -1,4 +1,7 @@
 
+
+
+
 // import asyncHandler from "../utils/asyncHandler.js";
 // import apiResponse from "../utils/apiResponse.js";
 // import {
@@ -54,8 +57,8 @@
 //     maxResubmissions,
 //     requireAdminApproval,
 //     showCorrectAnswers,
-//     gradingPrompt,
-//     answerKey,
+//     gradingPrompt: ["admin", "super_admin"].includes(req.user.role) ? gradingPrompt : undefined,
+//     answerKey: ["admin", "super_admin"].includes(req.user.role) ? answerKey : undefined,
 //     useAnswerKeyForGrading,
 //     aiGradingEnabled,
 //     status,
@@ -161,10 +164,6 @@
 
 
 
-
-
-
-
 import asyncHandler from "../utils/asyncHandler.js";
 import apiResponse from "../utils/apiResponse.js";
 import {
@@ -177,6 +176,11 @@ import {
 } from "../services/assignmentService.js";
 
 // POST /api/assignments
+// Multer `fields()` (file + variantFiles): the classic single file and the
+// one-request variant PDFs.
+const formSingleFile = (req) => req.file || req.files?.file?.[0];
+const formVariantFiles = (req) => req.files?.variantFiles || [];
+
 export const createAssignment = asyncHandler(async (req, res) => {
   let questions = req.body.questions;
   if (typeof questions === "string") {
@@ -208,9 +212,9 @@ export const createAssignment = asyncHandler(async (req, res) => {
     ...req.body,
     questions: questions || [],
     createdBy: req.user._id,
-    fileBuffer: req.file?.buffer,
-    fileOriginalName: req.file?.originalname,
-    fileMimeType: req.file?.mimetype,
+    fileBuffer: formSingleFile(req)?.buffer,
+    fileOriginalName: formSingleFile(req)?.originalname,
+    fileMimeType: formSingleFile(req)?.mimetype,
     assessmentType,
     moduleId,
     instructions,
@@ -225,6 +229,11 @@ export const createAssignment = asyncHandler(async (req, res) => {
     useAnswerKeyForGrading,
     aiGradingEnabled,
     status,
+    variants: req.body.variants,
+    variantFiles: formVariantFiles(req),
+    confirmWarnings: req.body.confirmWarnings,
+    confirmReplace: req.body.confirmReplace,
+    actor: req.user,
   });
 
   return apiResponse(res, 201, "Assignment created", assignment);
@@ -282,9 +291,9 @@ export const updateAssignment = asyncHandler(async (req, res) => {
     {
       ...req.body,
       questions,
-      fileBuffer: req.file?.buffer,
-      fileOriginalName: req.file?.originalname,
-      fileMimeType: req.file?.mimetype,
+      fileBuffer: formSingleFile(req)?.buffer,
+      fileOriginalName: formSingleFile(req)?.originalname,
+      fileMimeType: formSingleFile(req)?.mimetype,
       assessmentType,
       moduleId,
       instructions,
@@ -299,6 +308,10 @@ export const updateAssignment = asyncHandler(async (req, res) => {
       useAnswerKeyForGrading,
       aiGradingEnabled,
       status,
+      variants: req.body.variants,
+      variantFiles: formVariantFiles(req),
+      confirmWarnings: req.body.confirmWarnings,
+      confirmReplace: req.body.confirmReplace,
     },
     req.user
   );

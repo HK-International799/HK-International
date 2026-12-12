@@ -7,7 +7,8 @@
     "dev": "nodemon src/server.js",
     "test": "jest",
     "seed:questions": "node src/seeder/seedQuestions.js",
-    "migrate:paper-variants": "node src/scripts/migrateMultiPaperVariants.js"
+    "migrate:paper-variants": "node src/scripts/migrateMultiPaperVariants.js",
+    "migrate:simple-answer-keys": "node src/scripts/migrateSimpleAnswerKeys.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",

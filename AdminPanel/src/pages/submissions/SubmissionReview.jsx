@@ -73,7 +73,15 @@
 //   return ref;
 // }
 
+// import { useAdminAuth } from "../../contexts/AdminAuthContext";
+// import { VariantGradingStatus, VariantQuestionGrades, VariantGradingHistory } from "./components/VariantGradingReview";
+
 // export default function SubmissionReview() {
+//   const { user: adminUser } = useAdminAuth();
+//   const isAdmin = ["admin", "super_admin"].includes(adminUser?.role);
+//   const [variantGrades, setVariantGrades] = useState([]);
+//   const [gradingReason, setGradingReason] = useState("");
+//   const [reviewConfirmed, setReviewConfirmed] = useState(false);
 //   const { id } = useParams();
 //   const navigate = useNavigate();
 
@@ -117,7 +125,7 @@
 //   // FIX: only when the submission actually has text answers. For file-based
 //   // submissions questionGrades is always {}, and this effect used to overwrite
 //   // a manually entered (or loaded) score with "0".
-//   const hasTextAnswers = (submission?.answers?.length || 0) > 0;
+//   const hasTextAnswers = (submission?.answers?.length || 0) > 0 && !submission?.variantId && !submission?.paperFile?.fileId;
 //   useEffect(() => {
 //     if (!hasTextAnswers) return;
 //     const total = Object.values(questionGrades).reduce(
@@ -137,6 +145,9 @@
 //       // object) — we must NOT try to unwrap .data again.
 //       const sub = await getSubmissionById(id);
 //       setSubmission(sub);
+//       const draftQuestions = sub.aiDraft?.variantQuestions || [];
+//       setVariantGrades(sub.aiDraft?.generatedAt && !sub.aiDraft.accepted ? draftQuestions : sub.variantQuestionGrades?.length ? sub.variantQuestionGrades : draftQuestions);
+//       setReviewConfirmed(false);
 
 //       // FIX: ALWAYS hydrate document annotations from the API response, not
 //       // only when status === "graded". A submission can have annotations saved
@@ -150,8 +161,9 @@
 //       setDocAnnotations(sub.annotations || sub.documentAnnotations || []);
 
 //       if (["graded", "ai_reviewed", "approved"].includes(sub.status)) {
-//         setTotalScore(sub.totalScore != null ? String(sub.totalScore) : "");
-//         setFeedback(sub.feedback || "");
+//         const unaccepted = sub.aiDraft?.snapshot && !sub.aiDraft.accepted;
+//         setTotalScore(unaccepted ? String(sub.aiDraft.score) : sub.totalScore != null ? String(sub.totalScore) : "");
+//         setFeedback(unaccepted ? sub.aiDraft.overallFeedback || "" : sub.feedback || "");
 
 //         const ann = {};
 //         (sub.reviewAnnotations || []).forEach((a) => {
@@ -234,6 +246,7 @@
 //   }, []);
 
 //   const handleGrade = async () => {
+//     if ((submission?.variantId || submission?.paperFile?.fileId) && (!gradingReason.trim() || !reviewConfirmed)) return setError("Enter a reason and confirm review of the feedback before publishing.");
 //     if (totalScore === "" || totalScore === null) {
 //       return setError("Please enter a total score");
 //     }
@@ -252,6 +265,9 @@
 
 //       await gradeSubmission(id, {
 //         totalScore: Number(totalScore),
+//         reason: gradingReason,
+//         reviewConfirmed,
+//         variantQuestionGrades: variantGrades.length ? variantGrades : undefined,
 //         feedback,
 //         questionGrades: qGrades,
 //         reviewAnnotations,
@@ -280,7 +296,7 @@
 //     setAiError("");
 //     setAiLoading(true);
 //     try {
-//       await aiGradeText(id);
+//       await aiGradeText(id, gradingReason.trim() || "Initial AI grading");
 //       await loadSubmission();
 //     } catch (err) {
 //       setAiError(err.response?.data?.message || "AI grading failed");
@@ -293,7 +309,7 @@
 //     setAiError("");
 //     setAiLoading(true);
 //     try {
-//       await aiReviewProject(id);
+//       await aiReviewProject(id, gradingReason.trim() || "AI grading / re-grading");
 //       await loadSubmission();
 //     } catch (err) {
 //       setAiError(err.response?.data?.message || "AI review failed");
@@ -304,10 +320,11 @@
 
 //   // "Accept Draft" — use the AI's numbers exactly as generated.
 //   const handleAcceptAiDraft = async () => {
+//     if (submission?.aiDraft?.snapshot && (!gradingReason.trim() || !reviewConfirmed)) return setAiError("Enter a reason and confirm human review first.");
 //     setAiError("");
 //     setAiLoading(true);
 //     try {
-//       await acceptAiDraft(id, {});
+//       await acceptAiDraft(id, { reason: gradingReason, reviewConfirmed });
 //       await loadSubmission();
 //       setSuccess(true);
 //       setTimeout(() => setSuccess(false), 4000);
@@ -323,6 +340,7 @@
 //   // through the accept-ai-draft endpoint so it's recorded as an
 //   // AI-assisted grade rather than a from-scratch manual grade.
 //   const handleAcceptAiDraftWithEdits = async () => {
+//     if (submission?.aiDraft?.snapshot && (!gradingReason.trim() || !reviewConfirmed)) return setAiError("Enter a reason and confirm human review first.");
 //     setAiError("");
 //     setAiLoading(true);
 //     try {
@@ -333,6 +351,9 @@
 //       }));
 //       await acceptAiDraft(id, {
 //         totalScore: totalScore !== "" ? Number(totalScore) : undefined,
+//         reason: gradingReason,
+//         reviewConfirmed,
+//         variantQuestionGrades: variantGrades.length ? variantGrades : undefined,
 //         feedback,
 //         questionGrades: qGrades,
 //       });
@@ -406,7 +427,8 @@
 //     answers = [],
 //     submissionFile,
 //   } = submission;
-//   const maxMarks = Number(assignment?.totalMarks || 0);
+//   const maxMarks = Number((submission.aiDraft?.generatedAt && !submission.aiDraft.accepted ? submission.aiDraft.snapshot?.totalMarks : null) ?? submission.variantTotalMarks ?? assignment?.totalMarks ?? 0);
+//   const hasVariant = !!(submission.variantId || submission.paperFile?.fileId);
 //   const percentage =
 //     maxMarks > 0 && totalScore !== ""
 //       ? Math.min(100, (Number(totalScore) / maxMarks) * 100)
@@ -903,7 +925,7 @@
 //               )}
 
 //               {/* ✅ Module 5 — AI Grading Engine panel */}
-//               {assignment?.aiGradingEnabled && (
+//               {isAdmin && (assignment?.aiGradingEnabled || hasVariant) && (
 //                 <div className="mt-5 pt-5 border-t border-gray-100">
 //                   <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3 flex items-center gap-1.5">
 //                     <Sparkles size={13} className="text-indigo-500" /> AI Grading
@@ -915,13 +937,23 @@
 //                     </div>
 //                   )}
 
-//                   {!submission.aiDraft?.generatedAt && (
+//                   {!hasVariant && submission.gradingState && submission.gradingState !== "idle" && <p className="text-xs mb-2 text-gray-600">Grading status: {submission.gradingState.replaceAll("_", " ")}{submission.gradingError ? ` — ${submission.gradingError}` : ""}</p>}
+//                   {hasVariant && (
+//                     <VariantGradingStatus
+//                       submission={submission}
+//                       gradingReason={gradingReason}
+//                       setGradingReason={setGradingReason}
+//                       reviewConfirmed={reviewConfirmed}
+//                       setReviewConfirmed={setReviewConfirmed}
+//                     />
+//                   )}
+//                   {(!submission.aiDraft?.generatedAt || hasVariant) && (
 //                     <Button
 //                       variant="secondary"
 //                       className="w-full justify-center"
 //                       disabled={aiLoading}
 //                       onClick={
-//                         assignment?.assessmentType === "project_submission"
+//                         hasVariant || assignment?.assessmentType === "project_submission"
 //                           ? handleAiReviewProject
 //                           : handleAiGradeText
 //                       }
@@ -932,7 +964,7 @@
 //                         </>
 //                       ) : (
 //                         <>
-//                           <Sparkles size={15} /> Generate AI Draft
+//                           <Sparkles size={15} /> {submission.aiDraft?.generatedAt ? "Re-run AI grading" : "Generate AI Draft"}
 //                         </>
 //                       )}
 //                     </Button>
@@ -958,20 +990,29 @@
 //                           {submission.aiDraft.overallFeedback}
 //                         </p>
 //                       )}
+//                       {hasVariant && (
+//                         <VariantQuestionGrades
+//                           submission={submission}
+//                           variantGrades={variantGrades}
+//                           setVariantGrades={setVariantGrades}
+//                           setTotalScore={setTotalScore}
+//                           maxMarks={maxMarks}
+//                         />
+//                       )}
 //                       {submission.aiDraft.accepted ? (
 //                         <p className="text-xs font-medium text-emerald-600 flex items-center gap-1">
 //                           <CheckCircle2 size={12} /> Draft accepted
 //                         </p>
 //                       ) : (
 //                         <div className="flex gap-2 pt-1">
-//                           <Button
+//                           {!hasVariant && <Button
 //                             size="sm"
 //                             className="flex-1 justify-center"
 //                             disabled={aiLoading}
 //                             onClick={handleAcceptAiDraft}
 //                           >
 //                             Accept Draft
-//                           </Button>
+//                           </Button>}
 //                           <Button
 //                             size="sm"
 //                             variant="secondary"
@@ -979,12 +1020,13 @@
 //                             disabled={aiLoading}
 //                             onClick={handleAcceptAiDraftWithEdits}
 //                           >
-//                             Accept &amp; Edit
+//                             {hasVariant ? "Publish reviewed draft" : "Accept & Edit"}
 //                           </Button>
 //                         </div>
 //                       )}
 //                     </div>
 //                   )}
+//                   {hasVariant && <VariantGradingHistory submission={submission} />}
 //                 </div>
 //               )}
 
@@ -1145,6 +1187,9 @@
 
 
 
+
+
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import AdminLayout from "../../components/layout/AdminLayout";
@@ -1218,6 +1263,7 @@ function useAutoExpand(value) {
 }
 
 import { useAdminAuth } from "../../contexts/AdminAuthContext";
+import { VariantGradingStatus, VariantQuestionGrades, VariantGradingHistory } from "./components/VariantGradingReview";
 
 export default function SubmissionReview() {
   const { user: adminUser } = useAdminAuth();
@@ -2080,8 +2126,16 @@ export default function SubmissionReview() {
                     </div>
                   )}
 
-                  {submission.gradingState && submission.gradingState !== "idle" && <p className="text-xs mb-2 text-gray-600">Grading status: {submission.gradingState.replaceAll("_", " ")}{submission.gradingError ? ` — ${submission.gradingError}` : ""}</p>}
-                  {hasVariant && <div className="space-y-2 mb-3 text-xs"><p>Original paper: {submission.paperFile?.originalName || submission.variantId}</p>{submission.aiDraft?.snapshot && <p>Revision: {submission.aiDraft.snapshot.answerKeyVersionId} · Confidence: {Math.round((submission.aiDraft.confidence || 0) * 100)}%</p>}{submission.needsHumanReview && <p className="font-semibold text-amber-700">Human review required</p>}{submission.gradingSnapshot?.historical && <p className="text-amber-700">Historical grading material was not verified during migration.</p>}<label className="block">Reason for grading / override<input className="w-full border rounded-lg px-2 py-1" value={gradingReason} onChange={e => setGradingReason(e.target.value)} /></label><label className="flex items-center gap-2"><input type="checkbox" checked={reviewConfirmed} onChange={e => setReviewConfirmed(e.target.checked)} />I reviewed the marks and feedback and removed any confidential marking material before publication.</label></div>}
+                  {!hasVariant && submission.gradingState && submission.gradingState !== "idle" && <p className="text-xs mb-2 text-gray-600">Grading status: {submission.gradingState.replaceAll("_", " ")}{submission.gradingError ? ` — ${submission.gradingError}` : ""}</p>}
+                  {hasVariant && (
+                    <VariantGradingStatus
+                      submission={submission}
+                      gradingReason={gradingReason}
+                      setGradingReason={setGradingReason}
+                      reviewConfirmed={reviewConfirmed}
+                      setReviewConfirmed={setReviewConfirmed}
+                    />
+                  )}
                   {(!submission.aiDraft?.generatedAt || hasVariant) && (
                     <Button
                       variant="secondary"
@@ -2099,7 +2153,12 @@ export default function SubmissionReview() {
                         </>
                       ) : (
                         <>
-                          <Sparkles size={15} /> {submission.aiDraft?.generatedAt ? "Re-run AI grading" : "Generate AI Draft"}
+                          <Sparkles size={15} />{" "}
+                          {submission.aiDraft?.generatedAt
+                            ? "Re-run AI grading"
+                            : submission.gradingState === "pending_manual_review"
+                              ? "Try AI grading (needs a key or prompt)"
+                              : "Generate AI Draft"}
                         </>
                       )}
                     </Button>
@@ -2117,15 +2176,27 @@ export default function SubmissionReview() {
                         Suggested score: {submission.aiDraft.score ?? "—"}
                         {maxMarks > 0 ? ` / ${maxMarks}` : ""}
                       </p>
-                      <Badge variant={submission.aiDraft.suggestedPass ? "success" : "danger"}>
-                        AI suggests: {submission.aiDraft.suggestedPass ? "Pass" : "Fail"}
-                      </Badge>
+                      {typeof submission.aiDraft.suggestedPass === "boolean" ? (
+                        <Badge variant={submission.aiDraft.suggestedPass ? "success" : "danger"}>
+                          AI suggests: {submission.aiDraft.suggestedPass ? "Pass" : "Fail"}
+                        </Badge>
+                      ) : (
+                        <Badge>Marks only · no pass mark set</Badge>
+                      )}
                       {submission.aiDraft.overallFeedback && (
                         <p className="text-xs text-indigo-800 leading-relaxed">
                           {submission.aiDraft.overallFeedback}
                         </p>
                       )}
-                      {hasVariant && variantGrades.map((q, index) => <div key={q.id} className="space-y-1 text-xs border-t border-indigo-100 pt-2"><label className="flex items-center gap-2">{q.id} <input type="number" min="0" max={q.maxScore} step="any" className="w-20 rounded border px-2 py-1" value={q.score} onChange={e => { const next = variantGrades.map((v, i) => i === index ? { ...v, score: Number(e.target.value) } : v); setVariantGrades(next); setTotalScore(String(next.reduce((sum,v) => sum + v.score,0))); }} /> / {q.maxScore}</label><textarea className="w-full border rounded px-2 py-1" value={q.feedback || ""} onChange={e => setVariantGrades(prev => prev.map((v,i) => i === index ? { ...v, feedback: e.target.value } : v))}/></div>)}
+                      {hasVariant && (
+                        <VariantQuestionGrades
+                          submission={submission}
+                          variantGrades={variantGrades}
+                          setVariantGrades={setVariantGrades}
+                          setTotalScore={setTotalScore}
+                          maxMarks={maxMarks}
+                        />
+                      )}
                       {submission.aiDraft.accepted ? (
                         <p className="text-xs font-medium text-emerald-600 flex items-center gap-1">
                           <CheckCircle2 size={12} /> Draft accepted
@@ -2153,6 +2224,7 @@ export default function SubmissionReview() {
                       )}
                     </div>
                   )}
+                  {hasVariant && <VariantGradingHistory submission={submission} />}
                 </div>
               )}
 

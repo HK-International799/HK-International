@@ -1,3 +1,5 @@
+
+
 // import express from "express";
 // import {
 //   listSlotFiles,
@@ -18,6 +20,8 @@
 // import { uploadPaperFiles } from "../middleware/upload.js";
 // import { PAPER_MAX_FILES_PER_SLOT } from "../config/paperAssignmentConfig.js";
 
+// import { getGradingPackage, saveGradingPackage, testGradingPackage } from "../controllers/variantGradingController.js";
+// import variantGradingLimit from "../middleware/variantGradingLimit.js";
 // const router = express.Router();
 
 // router.use(authMiddleware);
@@ -26,6 +30,10 @@
 // const staff = roleMiddleware(["tutor", "admin", "super_admin"]);
 // // Changing which learner gets which paper is an admin decision.
 // const admin = roleMiddleware(["admin", "super_admin"]);
+
+// router.get("/slots/:assignmentId/files/:fileId/grading", admin, getGradingPackage);
+// router.put("/slots/:assignmentId/files/:fileId/grading", admin, saveGradingPackage);
+// router.post("/slots/:assignmentId/files/:fileId/grading/test", admin, variantGradingLimit, testGradingPackage);
 
 // // ── Learner ───────────────────────────────────────────────────────────────
 // router.get("/my/:assignmentId", roleMiddleware(["student"]), getMyPaper);
@@ -62,6 +70,11 @@
 
 
 
+
+
+
+
+
 import express from "express";
 import {
   listSlotFiles,
@@ -82,8 +95,19 @@ import roleMiddleware from "../middleware/roleMiddleware.js";
 import { uploadPaperFiles } from "../middleware/upload.js";
 import { PAPER_MAX_FILES_PER_SLOT } from "../config/paperAssignmentConfig.js";
 
-import { getGradingPackage, saveGradingPackage, testGradingPackage } from "../controllers/variantGradingController.js";
+import {
+  getGradingPackage,
+  saveGradingPackage,
+  testGradingPackage,
+  getVariantAnswerKey,
+  saveVariantAnswerKey,
+  testVariantAnswerKey,
+  getVariantFormConfig,
+  getSlotVariantsForEdit,
+  testVariantDraft,
+} from "../controllers/variantGradingController.js";
 import variantGradingLimit from "../middleware/variantGradingLimit.js";
+import { validateObjectId } from "../middleware/validate.js";
 const router = express.Router();
 
 router.use(authMiddleware);
@@ -93,6 +117,18 @@ const staff = roleMiddleware(["tutor", "admin", "super_admin"]);
 // Changing which learner gets which paper is an admin decision.
 const admin = roleMiddleware(["admin", "super_admin"]);
 
+// ── Variants section of the create / edit assignment form ──
+router.get("/variant-config", staff, getVariantFormConfig);
+router.post("/grading/test", admin, variantGradingLimit, testVariantDraft);
+router.get("/slots/:assignmentId/variants", staff, validateObjectId("assignmentId"), getSlotVariantsForEdit);
+
+// ── Per-variant short answer key (admin only; never exposed to learners) ──
+const ids = validateObjectId("assignmentId", "fileId");
+router.get("/slots/:assignmentId/files/:fileId/answer-key", admin, ids, getVariantAnswerKey);
+router.put("/slots/:assignmentId/files/:fileId/answer-key", admin, ids, saveVariantAnswerKey);
+router.post("/slots/:assignmentId/files/:fileId/answer-key/test", admin, ids, variantGradingLimit, testVariantAnswerKey);
+
+// Legacy complex grading package (kept for backward compatibility).
 router.get("/slots/:assignmentId/files/:fileId/grading", admin, getGradingPackage);
 router.put("/slots/:assignmentId/files/:fileId/grading", admin, saveGradingPackage);
 router.post("/slots/:assignmentId/files/:fileId/grading/test", admin, variantGradingLimit, testGradingPackage);
