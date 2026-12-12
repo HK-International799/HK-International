@@ -2686,14 +2686,14 @@ export default function Assignments() {
                           </div>
                         </div>
                         <div className="flex gap-2 flex-shrink-0">
-                          <a
+                          {/* <a
                             href={a.file.url}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
                           >
                             <ExternalLink size={13} /> View
-                          </a>
+                          </a> */}
                           <button
                             type="button"
                             disabled={paperBusy === a._id}
