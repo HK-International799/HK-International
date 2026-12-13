@@ -107,6 +107,7 @@ import {
   testVariantDraft,
 } from "../controllers/variantGradingController.js";
 import variantGradingLimit from "../middleware/variantGradingLimit.js";
+import { downloadMyPaper } from "../controllers/paperDownloadController.js";
 import { validateObjectId } from "../middleware/validate.js";
 const router = express.Router();
 
@@ -135,6 +136,8 @@ router.post("/slots/:assignmentId/files/:fileId/grading/test", admin, variantGra
 
 // ── Learner ───────────────────────────────────────────────────────────────
 router.get("/my/:assignmentId", roleMiddleware(["student"]), getMyPaper);
+router.get("/my/:assignmentId", roleMiddleware(["student"]), getMyPaper);
+router.get("/my/:assignmentId/download", roleMiddleware(["student"]), downloadMyPaper);
 
 // ── Files of a slot ───────────────────────────────────────────────────────
 router.get("/slots/:assignmentId/files", staff, listSlotFiles);

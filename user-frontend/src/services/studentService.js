@@ -517,6 +517,19 @@ export const getMyPaper = async (assignmentId) => {
   return data?.data ?? data;
 };
 
+/**
+ * Downloads the learner's OWN assigned paper through the API (authorised
+ * server-side). Returns a non-empty PDF Blob or throws.
+ */
+export const downloadMyPaperFile = async (assignmentId) => {
+  const res = await api.get(`/paper-assignments/my/${assignmentId}/download`, {
+    responseType: "blob",
+  });
+  const blob = res.data;
+  if (!blob || !blob.size) throw new Error("The server returned an empty file.");
+  return blob;
+};
+
 export const getMySubmissions = async () => {
   const { data } = await api.get("/submissions/my");
   return data?.data ?? data;

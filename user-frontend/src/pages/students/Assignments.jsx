@@ -1524,6 +1524,7 @@ import {
   resubmitAssignment,
   getMySubmissionForAssignment,
   getMyPaper,
+  downloadMyPaperFile,
 } from "../../services/studentService";
 
 import MainLayout from "../../components/layout/MainLayout";
@@ -1577,21 +1578,32 @@ const sanitizeForFilename = (s = "") =>
     .trim() || "file";
 
 // Blob-forced download — preserves the original filename instead of cloudinary hash
-const triggerDownload = async (url, filename) => {
+// Saves a Blob to disk under the given filename.
+const saveBlob = (blob, filename) => {
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+};
+
+// Blob-forced download — preserves the original filename instead of cloudinary hash.
+// Never saves an error response / empty body as a "0 KB" file. Returns true on success.
+const triggerDownload = async (url, filename, { openOnFail = true } = {}) => {
   try {
     const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = objectUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(objectUrl);
+    if (!blob.size) throw new Error("Empty file received");
+    saveBlob(blob, filename);
+    return true;
   } catch (err) {
     console.error("Download failed:", err);
-    window.open(url, "_blank");
+    if (openOnFail) window.open(url, "_blank");
+    return false;
   }
 };
 
@@ -2252,7 +2264,7 @@ export default function Assignments() {
   // Asks the server for this learner's assigned variant at click time (it
   // authorises the request and never reveals other variants), falling back
   // to the file already in the list response.
-  const downloadMyPaper = async (a) => {
+    const downloadMyPaper = async (a) => {
     setPaperBusy(a._id);
     setPaperErrors((p) => ({ ...p, [a._id]: null }));
     try {
@@ -2265,7 +2277,25 @@ export default function Assignments() {
         }));
         return;
       }
-      await triggerDownload(f.url, f.filename || a.file?.originalName || "paper.pdf");
+      const filename = f.filename || a.file?.originalName || "paper.pdf";
+
+      // 1) Authorised download through the API (verified, non-empty PDF).
+      try {
+        const blob = await downloadMyPaperFile(a._id);
+        saveBlob(blob, filename);
+        return;
+      } catch (serverErr) {
+        console.error("Server paper download failed, trying direct link:", serverErr);
+      }
+
+      // 2) Fallback: direct storage link (never saves an empty/error file).
+      const ok = await triggerDownload(f.url, filename, { openOnFail: false });
+      if (!ok) {
+        setPaperErrors((p) => ({
+          ...p,
+          [a._id]: "Could not download your paper. Please try again or contact your tutor.",
+        }));
+      }
     } catch (err) {
       setPaperErrors((p) => ({
         ...p,
