@@ -1435,7 +1435,6 @@ export default function SubmissionReview() {
   }, []);
 
   const handleGrade = async () => {
-    if ((submission?.variantId || submission?.paperFile?.fileId) && (!gradingReason.trim() || !reviewConfirmed)) return setError("Enter a reason and confirm review of the feedback before publishing.");
     if (totalScore === "" || totalScore === null) {
       return setError("Please enter a total score");
     }
@@ -1509,7 +1508,6 @@ export default function SubmissionReview() {
 
   // "Accept Draft" — use the AI's numbers exactly as generated.
   const handleAcceptAiDraft = async () => {
-    if (submission?.aiDraft?.snapshot && (!gradingReason.trim() || !reviewConfirmed)) return setAiError("Enter a reason and confirm human review first.");
     setAiError("");
     setAiLoading(true);
     try {
@@ -1529,7 +1527,6 @@ export default function SubmissionReview() {
   // through the accept-ai-draft endpoint so it's recorded as an
   // AI-assisted grade rather than a from-scratch manual grade.
   const handleAcceptAiDraftWithEdits = async () => {
-    if (submission?.aiDraft?.snapshot && (!gradingReason.trim() || !reviewConfirmed)) return setAiError("Enter a reason and confirm human review first.");
     setAiError("");
     setAiLoading(true);
     try {
