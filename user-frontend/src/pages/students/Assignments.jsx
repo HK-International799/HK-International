@@ -1893,7 +1893,7 @@ const SubmissionResult = ({ sub, assignment }) => {
 
   return (
     <div className="space-y-4">
-      {/* {sub.paperFile?.url && <p className="text-xs text-slate-500">This submission remains linked to <a className="text-indigo-600 underline" href={sub.paperFile.url} target="_blank" rel="noreferrer">{sub.paperFile.originalName || "the original paper"}</a>. Any resubmission must answer that same paper.</p>}
+      {/*  {sub.paperFile?.url && <p className="text-xs text-slate-500">This submission remains linked to <a className="text-indigo-600 underline" href={sub.paperFile.url} target="_blank" rel="noreferrer">{sub.paperFile.originalName || "the original paper"}</a>. Any resubmission must answer that same paper.</p>}
       {["graded", "ai_reviewed", "approved"].includes(sub.status) &&
         assignment?._id && (
           <Link
@@ -1940,7 +1940,7 @@ const SubmissionResult = ({ sub, assignment }) => {
             {sub.feedback}
           </p>
         </div>
-      )}
+      )} */}
 
       {sub.submissionFile?.url && (
         <button
@@ -1968,7 +1968,7 @@ const SubmissionResult = ({ sub, assignment }) => {
         </button>
       )}
 
-      {isGradedLike && sub.submissionFile?.url && (
+      {/* {isGradedLike && sub.submissionFile?.url && (
         <button
           type="button"
           onClick={() =>
@@ -2053,7 +2053,7 @@ const SubmissionResult = ({ sub, assignment }) => {
             </div>
           ))}
         </div>
-      )} */}
+      )} */} 
     </div>
   );
 };
