@@ -1,3 +1,7 @@
+
+
+
+
 // import {
 //   BrowserRouter as Router,
 //   Routes,
@@ -68,6 +72,16 @@
 // const Institutes = lazy(() => import("./pages/institutes/Institutes"));
 // const Registrations = lazy(() => import("./pages/registrations/Registrations"));
 // const Orientation = lazy(() => import("./pages/orientation/Orientation"));
+
+// // Certificate Dispatch & Courier Management
+// const DispatchDashboard = lazy(() => import("./pages/dispatch/DispatchDashboard"));
+// const DispatchCertificates = lazy(() => import("./pages/dispatch/DispatchCertificates"));
+// const CertificateDispatchDetail = lazy(() => import("./pages/dispatch/CertificateDispatchDetail"));
+// const DispatchBatches = lazy(() => import("./pages/dispatch/DispatchBatches"));
+// const DispatchBatchDetail = lazy(() => import("./pages/dispatch/DispatchBatchDetail"));
+// const DispatchExpenses = lazy(() => import("./pages/dispatch/DispatchExpenses"));
+// const DispatchReports = lazy(() => import("./pages/dispatch/DispatchReports"));
+// const DispatchSenderSettings = lazy(() => import("./pages/dispatch/DispatchSenderSettings"));
 
 // // CRM
 
@@ -473,6 +487,72 @@
 //             }
 //           />
 
+//           {/* ── Certificate Dispatch & Courier Management ─────────────────── */}
+//           <Route
+//             path="/admin/dispatch/dashboard"
+//             element={
+//               <P>
+//                 <DispatchDashboard />
+//               </P>
+//             }
+//           />
+//           <Route
+//             path="/admin/dispatch/certificates"
+//             element={
+//               <P>
+//                 <DispatchCertificates />
+//               </P>
+//             }
+//           />
+//           <Route
+//             path="/admin/dispatch/certificates/:id"
+//             element={
+//               <P>
+//                 <CertificateDispatchDetail />
+//               </P>
+//             }
+//           />
+//           <Route
+//             path="/admin/dispatch/batches"
+//             element={
+//               <P>
+//                 <DispatchBatches />
+//               </P>
+//             }
+//           />
+//           <Route
+//             path="/admin/dispatch/batches/:id"
+//             element={
+//               <P>
+//                 <DispatchBatchDetail />
+//               </P>
+//             }
+//           />
+//           <Route
+//             path="/admin/dispatch/expenses"
+//             element={
+//               <P>
+//                 <DispatchExpenses />
+//               </P>
+//             }
+//           />
+//           <Route
+//             path="/admin/dispatch/reports"
+//             element={
+//               <P>
+//                 <DispatchReports />
+//               </P>
+//             }
+//           />
+//           <Route
+//             path="/admin/dispatch/sender"
+//             element={
+//               <P>
+//                 <DispatchSenderSettings />
+//               </P>
+//             }
+//           />
+
 //           {/* ====================================tools============================== */}
 //           <Route
 //             path="/tools/label-maker"
@@ -489,6 +569,7 @@
 // }
 
 // export default App;
+
 
 
 
@@ -546,6 +627,7 @@ const LiveClasses = lazy(() => import("./pages/liveClasses/LiveClasses"));
 
 // ✅ Updated assignment pages
 const Assignments = lazy(() => import("./pages/assignments/Assignments"));
+const Iosh = lazy(() => import("./pages/Iosh"));
 const SubmissionsList = lazy(
   () => import("./pages/submissions/SubmissionsList"),
 );
@@ -682,6 +764,7 @@ function App() {
           />
 
           {/* All submissions (no filter) */}
+          <Route path="/admin/iosh" element={<P><Iosh /></P>} />
           <Route
             path="/admin/submissions"
             element={

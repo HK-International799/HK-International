@@ -1,3 +1,4 @@
+
 // import { useEffect, useState, useRef, useCallback } from "react";
 // import { Link } from "react-router-dom";
 // import {
@@ -35,6 +36,7 @@
 //   resubmitAssignment,
 //   getMySubmissionForAssignment,
 //   getMyPaper,
+//   downloadMyPaperFile,
 // } from "../../services/studentService";
 
 // import MainLayout from "../../components/layout/MainLayout";
@@ -88,21 +90,32 @@
 //     .trim() || "file";
 
 // // Blob-forced download — preserves the original filename instead of cloudinary hash
-// const triggerDownload = async (url, filename) => {
+// // Saves a Blob to disk under the given filename.
+// const saveBlob = (blob, filename) => {
+//   const objectUrl = URL.createObjectURL(blob);
+//   const a = document.createElement("a");
+//   a.href = objectUrl;
+//   a.download = filename;
+//   document.body.appendChild(a);
+//   a.click();
+//   document.body.removeChild(a);
+//   setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+// };
+
+// // Blob-forced download — preserves the original filename instead of cloudinary hash.
+// // Never saves an error response / empty body as a "0 KB" file. Returns true on success.
+// const triggerDownload = async (url, filename, { openOnFail = true } = {}) => {
 //   try {
 //     const response = await fetch(url);
+//     if (!response.ok) throw new Error(`HTTP ${response.status}`);
 //     const blob = await response.blob();
-//     const objectUrl = URL.createObjectURL(blob);
-//     const a = document.createElement("a");
-//     a.href = objectUrl;
-//     a.download = filename;
-//     document.body.appendChild(a);
-//     a.click();
-//     document.body.removeChild(a);
-//     URL.revokeObjectURL(objectUrl);
+//     if (!blob.size) throw new Error("Empty file received");
+//     saveBlob(blob, filename);
+//     return true;
 //   } catch (err) {
 //     console.error("Download failed:", err);
-//     window.open(url, "_blank");
+//     if (openOnFail) window.open(url, "_blank");
+//     return false;
 //   }
 // };
 
@@ -392,7 +405,7 @@
 
 //   return (
 //     <div className="space-y-4">
-//       {/* {sub.paperFile?.url && <p className="text-xs text-slate-500">This submission remains linked to <a className="text-indigo-600 underline" href={sub.paperFile.url} target="_blank" rel="noreferrer">{sub.paperFile.originalName || "the original paper"}</a>. Any resubmission must answer that same paper.</p>}
+//       {/*  {sub.paperFile?.url && <p className="text-xs text-slate-500">This submission remains linked to <a className="text-indigo-600 underline" href={sub.paperFile.url} target="_blank" rel="noreferrer">{sub.paperFile.originalName || "the original paper"}</a>. Any resubmission must answer that same paper.</p>}
 //       {["graded", "ai_reviewed", "approved"].includes(sub.status) &&
 //         assignment?._id && (
 //           <Link
@@ -405,7 +418,7 @@
 
 //       {isGradedLike && scoreData && (
 //         <div className="flex items-center gap-4 p-4 rounded-xl bg-gradient-to-r from-slate-50 to-white border border-slate-200">
-//           <ScoreRing pct={scoreData.pct} />
+//           {scoreData.total > 0 && <ScoreRing pct={scoreData.pct} />}
 //           <div className="flex-1">
 //             <p className="text-xs text-slate-400 font-medium uppercase tracking-wide">
 //               Your Score
@@ -414,7 +427,7 @@
 //               {scoreData.score}
 //               <span className="text-slate-400 text-lg font-normal">
 //                 {" "}
-//                 / {scoreData.total}
+//                 {scoreData.total > 0 ? `/ ${scoreData.total}` : "marks"}
 //               </span>
 //             </p>
 //           </div>
@@ -439,7 +452,7 @@
 //             {sub.feedback}
 //           </p>
 //         </div>
-//       )}
+//       )} */}
 
 //       {sub.submissionFile?.url && (
 //         <button
@@ -467,7 +480,7 @@
 //         </button>
 //       )}
 
-//       {isGradedLike && sub.submissionFile?.url && (
+//       {/* {isGradedLike && sub.submissionFile?.url && (
 //         <button
 //           type="button"
 //           onClick={() =>
@@ -552,7 +565,7 @@
 //             </div>
 //           ))}
 //         </div>
-//       )} */}
+//       )} */} 
 //     </div>
 //   );
 // };
@@ -763,7 +776,7 @@
 //   // Asks the server for this learner's assigned variant at click time (it
 //   // authorises the request and never reveals other variants), falling back
 //   // to the file already in the list response.
-//   const downloadMyPaper = async (a) => {
+//     const downloadMyPaper = async (a) => {
 //     setPaperBusy(a._id);
 //     setPaperErrors((p) => ({ ...p, [a._id]: null }));
 //     try {
@@ -776,7 +789,25 @@
 //         }));
 //         return;
 //       }
-//       await triggerDownload(f.url, f.filename || a.file?.originalName || "paper.pdf");
+//       const filename = f.filename || a.file?.originalName || "paper.pdf";
+
+//       // 1) Authorised download through the API (verified, non-empty PDF).
+//       try {
+//         const blob = await downloadMyPaperFile(a._id);
+//         saveBlob(blob, filename);
+//         return;
+//       } catch (serverErr) {
+//         console.error("Server paper download failed, trying direct link:", serverErr);
+//       }
+
+//       // 2) Fallback: direct storage link (never saves an empty/error file).
+//       const ok = await triggerDownload(f.url, filename, { openOnFail: false });
+//       if (!ok) {
+//         setPaperErrors((p) => ({
+//           ...p,
+//           [a._id]: "Could not download your paper. Please try again or contact your tutor.",
+//         }));
+//       }
 //     } catch (err) {
 //       setPaperErrors((p) => ({
 //         ...p,
@@ -1152,10 +1183,10 @@
 //                       )}
 //                       {isGraded && scoreData && (
 //                         <span
-//                           className={`flex items-center gap-1 text-xs font-medium ${getScoreColor(scoreData.pct).text}`}
+//                           className={`flex items-center gap-1 text-xs font-medium ${scoreData.total > 0 ? getScoreColor(scoreData.pct).text : "text-slate-600"}`}
 //                         >
 //                           <Award size={11} />
-//                           {scoreData.score}/{scoreData.total}
+//                           {scoreData.total > 0 ? `${scoreData.score}/${scoreData.total}` : `${scoreData.score} marks`}
 //                         </span>
 //                       )}
 //                       {isGraded && annotationCount > 0 && (
@@ -1197,14 +1228,14 @@
 //                           </div>
 //                         </div>
 //                         <div className="flex gap-2 flex-shrink-0">
-//                           <a
+//                           {/* <a
 //                             href={a.file.url}
 //                             target="_blank"
 //                             rel="noreferrer"
 //                             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
 //                           >
 //                             <ExternalLink size={13} /> View
-//                           </a>
+//                           </a> */}
 //                           <button
 //                             type="button"
 //                             disabled={paperBusy === a._id}
@@ -1486,7 +1517,7 @@
 
 
 
-
+import ioshApi from "../../services/api";
 import { useEffect, useState, useRef, useCallback } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -1594,6 +1625,7 @@ const saveBlob = (blob, filename) => {
 // Never saves an error response / empty body as a "0 KB" file. Returns true on success.
 const triggerDownload = async (url, filename, { openOnFail = true } = {}) => {
   try {
+    if(url?.startsWith("iosh-private:")){const response=await ioshApi.get("/iosh/source/"+url.slice(13),{responseType:"blob"});saveBlob(response.data,filename);return true}
     const response = await fetch(url);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
@@ -1602,7 +1634,7 @@ const triggerDownload = async (url, filename, { openOnFail = true } = {}) => {
     return true;
   } catch (err) {
     console.error("Download failed:", err);
-    if (openOnFail) window.open(url, "_blank");
+    if (openOnFail && !url?.startsWith("iosh-private:")) window.open(url, "_blank");
     return false;
   }
 };
@@ -2711,7 +2743,7 @@ export default function Assignments() {
                               {a.file.label || a.file.originalName || "Assessment paper"}
                             </p>
                             <p className="text-xs text-slate-400">
-                              Download it, complete every question, then upload your completed paper below.
+                              Download your assigned PDF and check your details. For IOSH, use the editable fields, save without flattening, and upload your own completed form. Add dates and signatures yourself where required.
                             </p>
                           </div>
                         </div>

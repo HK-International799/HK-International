@@ -1,6 +1,3 @@
-
-
-
 // import { useCallback, useEffect, useRef, useState } from "react";
 // import { useNavigate, useParams } from "react-router-dom";
 // import AdminLayout from "../../components/layout/AdminLayout";
@@ -246,7 +243,6 @@
 //   }, []);
 
 //   const handleGrade = async () => {
-//     if ((submission?.variantId || submission?.paperFile?.fileId) && (!gradingReason.trim() || !reviewConfirmed)) return setError("Enter a reason and confirm review of the feedback before publishing.");
 //     if (totalScore === "" || totalScore === null) {
 //       return setError("Please enter a total score");
 //     }
@@ -320,7 +316,6 @@
 
 //   // "Accept Draft" — use the AI's numbers exactly as generated.
 //   const handleAcceptAiDraft = async () => {
-//     if (submission?.aiDraft?.snapshot && (!gradingReason.trim() || !reviewConfirmed)) return setAiError("Enter a reason and confirm human review first.");
 //     setAiError("");
 //     setAiLoading(true);
 //     try {
@@ -340,7 +335,6 @@
 //   // through the accept-ai-draft endpoint so it's recorded as an
 //   // AI-assisted grade rather than a from-scratch manual grade.
 //   const handleAcceptAiDraftWithEdits = async () => {
-//     if (submission?.aiDraft?.snapshot && (!gradingReason.trim() || !reviewConfirmed)) return setAiError("Enter a reason and confirm human review first.");
 //     setAiError("");
 //     setAiLoading(true);
 //     try {
@@ -964,7 +958,12 @@
 //                         </>
 //                       ) : (
 //                         <>
-//                           <Sparkles size={15} /> {submission.aiDraft?.generatedAt ? "Re-run AI grading" : "Generate AI Draft"}
+//                           <Sparkles size={15} />{" "}
+//                           {submission.aiDraft?.generatedAt
+//                             ? "Re-run AI grading"
+//                             : submission.gradingState === "pending_manual_review"
+//                               ? "Try AI grading (needs a key or prompt)"
+//                               : "Generate AI Draft"}
 //                         </>
 //                       )}
 //                     </Button>
@@ -982,9 +981,13 @@
 //                         Suggested score: {submission.aiDraft.score ?? "—"}
 //                         {maxMarks > 0 ? ` / ${maxMarks}` : ""}
 //                       </p>
-//                       <Badge variant={submission.aiDraft.suggestedPass ? "success" : "danger"}>
-//                         AI suggests: {submission.aiDraft.suggestedPass ? "Pass" : "Fail"}
-//                       </Badge>
+//                       {typeof submission.aiDraft.suggestedPass === "boolean" ? (
+//                         <Badge variant={submission.aiDraft.suggestedPass ? "success" : "danger"}>
+//                           AI suggests: {submission.aiDraft.suggestedPass ? "Pass" : "Fail"}
+//                         </Badge>
+//                       ) : (
+//                         <Badge>Marks only · no pass mark set</Badge>
+//                       )}
 //                       {submission.aiDraft.overallFeedback && (
 //                         <p className="text-xs text-indigo-800 leading-relaxed">
 //                           {submission.aiDraft.overallFeedback}
@@ -1184,12 +1187,7 @@
 
 
 
-
-
-
-
-
-
+import ioshApi from "../../services/api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import AdminLayout from "../../components/layout/AdminLayout";
@@ -1325,14 +1323,17 @@ export default function SubmissionReview() {
   }, [questionGrades, hasTextAnswers]);
 
   useEffect(() => {
+    
     loadSubmission();
   }, [id]);
 
+  useEffect(()=>{const url=submission?.submissionFile?.url;return ()=>{if(url?.startsWith("blob:"))URL.revokeObjectURL(url)}},[submission]);
   const loadSubmission = useCallback(async () => {
     try {
       // FIX: getSubmissionById already returns res.data.data (the raw submission
       // object) — we must NOT try to unwrap .data again.
       const sub = await getSubmissionById(id);
+      if(sub.submissionFile?.url?.startsWith("iosh-private:")){const response=await ioshApi.get("/iosh/source/"+sub.submissionFile.url.slice(13),{responseType:"blob"});sub.submissionFile.url=URL.createObjectURL(response.data)}
       setSubmission(sub);
       const draftQuestions = sub.aiDraft?.variantQuestions || [];
       setVariantGrades(sub.aiDraft?.generatedAt && !sub.aiDraft.accepted ? draftQuestions : sub.variantQuestionGrades?.length ? sub.variantQuestionGrades : draftQuestions);

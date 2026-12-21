@@ -1,3 +1,4 @@
+
 // import { NavLink, useNavigate } from "react-router-dom";
 // import { useAdminAuth } from "../../contexts/AdminAuthContext";
 // import {
@@ -35,6 +36,8 @@
 //   PackageOpen,
 //   Truck,
 //   Wallet,
+//   Printer,
+//   Inbox,
 // } from "lucide-react";
 
 // const navGroups = [
@@ -60,6 +63,7 @@
 //     label: "Assessment",
 //     items: [
 //       { to: "/admin/assignments", label: "Assignments", icon: ClipboardList },
+//       { to: "/admin/submissions", label: "Submissions", icon: Inbox },
 //       {
 //         to: "/admin/scenario-exams",
 //         label: " Scenario-Based Exams",
@@ -132,6 +136,7 @@
 //         icon: Award,
 //       },
 //       { to: "/admin/dispatch/batches", label: "Courier Batches", icon: Truck },
+//       { to: "/tools/label-maker", label: "Label Printer", icon: Printer },
 //       { to: "/admin/dispatch/expenses", label: "Expenses", icon: Wallet },
 //       {
 //         to: "/admin/dispatch/reports",
@@ -171,11 +176,11 @@
 //       {/* Header */}
 //       <div className="flex items-center justify-between px-4 py-5 border-b border-gray-100">
 //         {!collapsed && (
-//           <div>
-//             <h1 className="text-lg font-bold text-gray-800 tracking-wide">
+//           <div className=" px-6 py-1 rounded-2xl border-t border-b">
+//             <h1 className="text-2xl font-extrabold text-orange-600 tracking-wide">
 //               LMS Admin
 //             </h1>
-//             <p className="text-[11px] text-gray-400">Control Panel</p>
+//             <p className="text-lg text-blue-400 font-bold">Control Panel</p>
 //           </div>
 //         )}
 //         <button
@@ -247,6 +252,12 @@
 //   );
 // }
 
+
+
+
+
+
+
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAdminAuth } from "../../contexts/AdminAuthContext";
 import {
@@ -311,6 +322,7 @@ const navGroups = [
     label: "Assessment",
     items: [
       { to: "/admin/assignments", label: "Assignments", icon: ClipboardList },
+      { to: "/admin/iosh", label: "IOSH Assessment Management", icon: ClipboardList },
       { to: "/admin/submissions", label: "Submissions", icon: Inbox },
       {
         to: "/admin/scenario-exams",
@@ -449,7 +461,7 @@ export default function Sidebar({ collapsed, onToggle }) {
               </p>
             )}
             <div className="space-y-0.5 px-2">
-              {group.items.map(({ to, label, icon: Icon }) => (
+              {group.items.filter(item=>item.to!=="/admin/iosh"||["admin","super_admin"].includes(user?.role)).map(({ to, label, icon: Icon }) => (
                 <NavLink
                   key={to}
                   to={to}
