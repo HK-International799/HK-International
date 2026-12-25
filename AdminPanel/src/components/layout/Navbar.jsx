@@ -19,10 +19,8 @@ export default function Navbar({ toggleSidebar }) {
 
   return (
     <div className="bg-white border-b px-6 py-3 flex items-center justify-between sticky top-0 z-30">
-
       {/* Left */}
       <div className="flex items-center gap-4">
-
         <button
           onClick={toggleSidebar}
           className="lg:hidden p-2 hover:bg-gray-100 rounded-lg"
@@ -30,25 +28,26 @@ export default function Navbar({ toggleSidebar }) {
           <Menu size={20} />
         </button>
 
-        <div className="hidden sm:block relative">
-          <Search
-            size={16}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
-          />
+        {/* 3D Animated Brand Name */}
+        <div className="brand-3d-container">
+          <div className="brand-3d-animation">
+            <h2
+              className="text-base sm:text-lg font-extrabold tracking-tight
+      bg-gradient-to-r from-indigo-700 via-blue-500 to-orange-500
+      bg-clip-text text-transparent animate-brand-shine"
+            >
+              1A HK International
+            </h2>
 
-          <input
-            type="text"
-            placeholder="Search courses, users, assignments..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 pr-4 py-2 w-72 bg-gray-50 border rounded-xl text-sm focus:ring-2 focus:ring-indigo-200"
-          />
+            <p className="text-[10px] sm:text-xs text-gray-500 font-semibold tracking-[1.5px]">
+              LEARNING MANAGEMENT SYSTEM
+            </p>
+          </div>
         </div>
       </div>
 
       {/* Right */}
       <div className="flex items-center gap-3">
-
         {/* Notification */}
         <button className="relative p-2 hover:bg-gray-100 rounded-lg">
           <Bell size={18} />
@@ -57,7 +56,6 @@ export default function Navbar({ toggleSidebar }) {
 
         {/* User */}
         <div className="relative">
-
           <button
             onClick={() => setDropdownOpen(!dropdownOpen)}
             className="flex items-center gap-2 hover:bg-gray-100 px-2 py-1 rounded-lg"
@@ -76,7 +74,6 @@ export default function Navbar({ toggleSidebar }) {
 
           {dropdownOpen && (
             <div className="absolute right-0 mt-2 w-56 bg-white shadow-xl rounded-xl border">
-
               <div className="p-4 border-b">
                 <p className="font-medium">{user?.name}</p>
                 <p className="text-xs text-gray-400">{user?.email}</p>
@@ -100,7 +97,6 @@ export default function Navbar({ toggleSidebar }) {
                 <LogOut size={16} />
                 Logout
               </button>
-
             </div>
           )}
         </div>

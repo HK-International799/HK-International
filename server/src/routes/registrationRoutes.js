@@ -1,3 +1,4 @@
+import registrationAccess from "../middleware/registrationAccess.js";
 import express from "express";
 import {
   getRegistrationCourses,
@@ -14,12 +15,13 @@ router.get("/courses", getRegistrationCourses);
 router.post("/", createRegistration);
 router.post(
   "/:id/documents",
+  registrationAccess,
   uploadRegistrationDocs.fields([
     { name: "governmentId", maxCount: 1 },
     { name: "additional", maxCount: 5 },
   ]),
   uploadRegistrationDocuments,
 );
-router.get("/:id", getRegistrationStatus);
+router.get("/:id", registrationAccess, getRegistrationStatus);
 
 export default router;

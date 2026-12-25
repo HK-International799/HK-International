@@ -1,12 +1,16 @@
+import { batchFields, batchError } from "../utils/batchValidation.js";
+import { freeze } from "../training/history.js";
+import { Plan } from "../training/domain.js";
 import Batch from "../models/Batch.js";
 import User from "../models/User.js";
 
 export const createBatch = async (req, res) => {
   try {
-    const batch = await Batch.create({ ...req.body, createdBy: req.user._id });
+    const fields = await batchFields(req.body);
+    const batch = await Batch.create({ ...fields, createdBy: req.user._id });
     res.status(201).json(batch);
   } catch (err) {
-    res.status(500).json({ message: "Error creating batch", error: err.message });
+    return batchError(res, err, "Error creating batch");
   }
 };
 
@@ -38,16 +42,23 @@ export const getBatchById = async (req, res) => {
 
 export const updateBatch = async (req, res) => {
   try {
-    const batch = await Batch.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    const batch = await Batch.findById(req.params.id);
     if (!batch) return res.status(404).json({ message: "Batch not found" });
+    const fields = await batchFields(req.body, batch);
+    const plan = await Plan.findOne({batch:batch._id});
+    if(plan && String(fields.courseId)!==String(plan.course)) return res.status(409).json({message:"This batch has a training plan. Its course cannot be changed."});
+    await freeze(plan);
+    batch.set(fields);
+    await batch.save();
     res.json(batch);
   } catch (err) {
-    res.status(500).json({ message: "Error updating batch", error: err.message });
+    return batchError(res, err, "Error updating batch");
   }
 };
 
 export const deleteBatch = async (req, res) => {
   try {
+    if(await Plan.exists({batch:req.params.id})) return res.status(409).json({message:"This batch has a training plan. Its history must be retained."});
     await Batch.findByIdAndDelete(req.params.id);
     res.json({ message: "Batch deleted" });
   } catch (err) {
@@ -62,6 +73,7 @@ export const addStudentToBatch = async (req, res) => {
     if (!batch) return res.status(404).json({ message: "Batch not found" });
     if (batch.students.includes(studentId)) return res.status(400).json({ message: "Student already in batch" });
     if (batch.students.length >= batch.maxStudents) return res.status(400).json({ message: "Batch is full" });
+    await freeze(await Plan.findOne({batch:batch._id}));
     batch.students.push(studentId);
     await batch.save();
     res.json(batch);
@@ -75,6 +87,7 @@ export const removeStudentFromBatch = async (req, res) => {
     const { studentId } = req.body;
     const batch = await Batch.findById(req.params.id);
     if (!batch) return res.status(404).json({ message: "Batch not found" });
+    await freeze(await Plan.findOne({batch:batch._id}));
     batch.students = batch.students.filter((s) => s.toString() !== studentId);
     await batch.save();
     res.json(batch);

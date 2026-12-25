@@ -81,7 +81,10 @@
 //     // is edited). select:false → never returned unless explicitly requested.
 //     gradingKeySnapshot: { type: mongoose.Schema.Types.Mixed, default: null, select: false },
 //     gradingHistory: { type: [mongoose.Schema.Types.Mixed], default: [], select: false },
-//     gradingState: { type: String, enum: ["idle", "running", "draft_ready", "awaiting_grading_setup", "failed"], default: "idle" },
+//     // "pending_manual_review" (additive): single-file assignment with neither
+//     // an answer key nor an AI checking prompt — AI grading is skipped and an
+//     // admin grades it by hand. Learners still just see status "submitted".
+//     gradingState: { type: String, enum: ["idle", "running", "draft_ready", "awaiting_grading_setup", "failed", "pending_manual_review"], default: "idle" },
 //     gradingError: { type: String, default: "", select: false },
 //     gradingLockUntil: { type: Date, default: null, select: false },
 //     gradingLockToken: { type: String, default: null, select: false },
@@ -256,9 +259,6 @@
 
 
 
-
-
-
 import mongoose from "mongoose";
 
 // FIX: Document annotation sub-schema extracted so the live `annotations`
@@ -297,6 +297,7 @@ const annotationSchema = new mongoose.Schema(
 
 const submissionSchema = new mongoose.Schema(
   {
+    ioshHash: { type: String, select: false },
     assignmentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Assignment",

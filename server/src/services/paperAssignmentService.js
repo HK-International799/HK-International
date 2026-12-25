@@ -2,6 +2,7 @@
 
 
 
+
 // /**
 //  * Paper Assignment Service
 //  *
@@ -12,7 +13,10 @@
 //  *     PaperAssignment document (unique per learner + slot);
 //  *   - assignment happens automatically on enrollment
 //  *     (assignRandomPapersToEnrollment), lazily on first access, or manually
-//  *     by an admin (assign / re-randomize / bulk), always with an audit trail.
+//  *     by an admin (assign / re-randomize / bulk), always with an audit trail;
+//  *   - SINGLE-FILE assignments (at most one non-deleted file) give that file
+//  *     to every learner: the Active toggle and readiness rule do not apply.
+//  *     With 2+ files the normal variant rules (Active + answer key) apply.
 //  *
 //  * All business logic lives here so controllers and the enrollment code
 //  * paths stay thin and never duplicate it.
@@ -21,7 +25,7 @@
 // import crypto from "crypto";
 // import mongoose from "mongoose";
 // import Version from "../models/VariantGradingVersion.js";
-// import { canActivateVariant, variantReadiness } from "./variantGradingService.js";
+// import { canActivateVariant, variantReadiness, isSingleFileSlot, hasAnswerKey, gradingPlan, isSimpleMaterial } from "./variantGradingService.js";
 
 // import Assignment from "../models/Assignment.js";
 // import PaperAssignment from "../models/PaperAssignment.js";
@@ -61,18 +65,30 @@
 
 // const STAFF_ROLES = ["tutor", "admin", "super_admin"];
 
-// /** A file that may be picked for NEW assignments. */
+// /** A file that may be picked for NEW assignments (multi-variant rules). */
 // const isSelectable = (f) => !!f && f.isActive === true && !f.isDeleted && f.gradingStatus === "ready" && !!f.gradingVersionId;
+
+// /** Single-file mode for a files[] array (at most one non-deleted file). */
+// const isSingleFileList = (files = []) => isSingleFileSlot({ files });
+
+// /**
+//  * A file that may be picked for NEW assignments within its slot:
+//  *   single-file mode → the one non-deleted file, whatever its Active flag or
+//  *                      grading setup (everything is optional there);
+//  *   multi-variant    → active + ready (isSelectable).
+//  */
+// const isSelectableIn = (files = [], f) =>
+//   isSingleFileList(files) ? !!f && !f.isDeleted && !!f.url : isSelectable(f);
 
 // const findFile = (slot, fileId) =>
 //   (slot?.files || []).find((f) => sameId(f._id, fileId)) || null;
 
-// const fileState = (f) =>
+// const fileState = (f, files = null) =>
 //   !f
 //     ? "missing"
 //     : f.isDeleted
 //       ? "deleted"
-//       : isSelectable(f)
+//       : (files ? isSelectableIn(files, f) : isSelectable(f))
 //         ? "active"
 //         : "inactive";
 
@@ -139,7 +155,7 @@
 //     excludeFileId = null,
 //   } = {},
 // ) => {
-//   let pool = files.filter(isSelectable);
+//   let pool = files.filter((f) => isSelectableIn(files, f));
 //   if (excludeFileId && pool.length > 1) {
 //     pool = pool.filter((f) => !sameId(f._id, excludeFileId));
 //   }
@@ -314,7 +330,7 @@
 //   if (!slot) return;
 //   const files = slot.files || [];
 //   const primary =
-//     files.find(isSelectable) || files.find((f) => !f.isDeleted) || null;
+//     files.find((f) => isSelectableIn(files, f)) || files.find((f) => !f.isDeleted) || null;
 //   await Assignment.updateOne(
 //     { _id: assignmentId },
 //     {
@@ -579,7 +595,7 @@
 //       const pa = byAssignment.get(idStr(a._id));
 //       if (pa) {
 //         file = findFile(a, pa.fileId);
-//       } else if (files.some(isSelectable)) {
+//       } else if (files.some((f) => isSelectableIn(files, f))) {
 //         try {
 //           ({ file } = await resolveLearnerPaper(a, studentId));
 //         } catch (err) {
@@ -598,7 +614,9 @@
 //       const pa = byAssignment.get(idStr(a._id));
 //       // Show the CURRENT totals of the learner's own variant (grading also
 //       // uses the current key); fall back to the version pinned at assignment.
-//       const revisionId = (file.gradingStatus === "ready" ? file.gradingVersionId : null) || pa?.gradingVersionId;
+//       // Single-file papers use their current setup whatever its status.
+//       const currentId = file.gradingStatus === "ready" || isSingleFileList(files) ? file.gradingVersionId : null;
+//       const revisionId = currentId || pa?.gradingVersionId;
 //       if (revisionId) {
 //         const revision = await Version.findOne({ _id: revisionId, assignmentId: a._id, variantId: file._id }).select("material.scheme.totalMarks material.scheme.passingMarks").lean();
 //         if (revision?.material?.scheme) { a.totalMarks = revision.material.scheme.totalMarks; a.passingMarks = revision.material.scheme.passingMarks; }
@@ -698,7 +716,17 @@
 
 // export const listSlotFilesService = async (assignmentId, user) => {
 //   const slot = await loadSlotForStaff(assignmentId, user);
+//   const singleFile = isSingleFileSlot(slot);
 //   const counts = await countsForSlot(slot._id);
+//   // Key presence / grading mode per file (admin + tutor listing — the key
+//   // and prompt TEXT are never included).
+//   const versionIds = (slot.files || []).map((f) => f.gradingVersionId).filter(Boolean);
+//   const [versions, secrets] = await Promise.all([
+//     versionIds.length ? Version.find({ _id: { $in: versionIds } }).lean() : [],
+//     Assignment.findById(slot._id).select("+answerKey +gradingPrompt").lean(),
+//   ]);
+//   const materialOf = (f) => versions.find((v) => sameId(v._id, f.gradingVersionId))?.material || null;
+//   const planSlot = { ...secrets, files: slot.files };
 //   const rows = await Submission.aggregate([{ $match: { assignmentId: slot._id } }, { $group: { _id: { $ifNull: ["$variantId", "$paperFile.fileId"] }, submissions: { $sum: 1 }, averageScore: { $avg: "$totalScore" }, passes: { $sum: { $cond: [{ $eq: ["$passFail", "pass"] }, 1, 0] } }, decided: { $sum: { $cond: [{ $in: ["$passFail", ["pass", "fail"]] }, 1, 0] } } } }]);
 //   const stats = new Map(rows.map(r => [String(r._id), r]));
 //   const files = (slot.files || []).map((f) => ({
@@ -710,16 +738,18 @@
 //     isActive: f.isActive === true,
 //     gradingStatus: f.gradingStatus || "draft",
 //     gradingVersionId: f.gradingVersionId || null,
-//     // "ready" is only set when a valid answer key is saved (key text is never
-//     // included in this listing).
-//     hasAnswerKey: f.gradingStatus === "ready" && !!f.gradingVersionId,
+//     // Any non-empty (free-text) key counts (key text is never included here).
+//     hasAnswerKey: hasAnswerKey(materialOf(f)),
+//     keyFormat: isSimpleMaterial(materialOf(f)) ? materialOf(f).keyFormat || null : materialOf(f) ? "legacy" : null,
+//     // "ai" | "manual" (single-file, no key / prompt) | "awaiting" (multi, no key)
+//     gradingMode: f.isDeleted ? null : gradingPlan(planSlot, materialOf(f)).mode,
 //     label: f.label || "",
 //     answerKeyCount: f.answerKeyCount || 0,
 //     isDeleted: !!f.isDeleted,
 //     deletedAt: f.deletedAt || null,
 //     isLegacy: !!f.isLegacy,
 //     uploadedAt: f.uploadedAt,
-//     state: fileState(f),
+//     state: fileState(f, slot.files),
 //     assignedCount: counts.get(idStr(f._id)) || 0,
 //     submissions: stats.get(String(f._id))?.submissions || 0,
 //     averageScore: stats.get(String(f._id))?.averageScore ?? null,
@@ -727,11 +757,14 @@
 //   }));
 
 //   return {
-//     slot: slotSummary(slot),
+//     slot: { ...slotSummary(slot), singleFile },
+//     // single-file: the one file goes to every learner; Active / readiness N/A
+//     singleFile,
+//     mode: singleFile ? "single" : "multi",
 //     files,
 //     limits: LIMITS(),
 //     stats: {
-//       unreadyActive: files.filter(f => f.isActive && f.gradingStatus !== "ready").length,
+//       unreadyActive: singleFile ? 0 : files.filter(f => f.isActive && !f.isDeleted && f.gradingStatus !== "ready").length,
 //       total: files.filter((f) => !f.isDeleted).length,
 //       active: files.filter((f) => f.state === "active").length,
 //       assignedLearners: [...counts.values()].reduce((a, b) => a + b, 0),
@@ -903,20 +936,24 @@
 //   if (file.isDeleted)
 //     throw new ApiError(400, "A deleted file cannot be re-activated");
 
-//   // Activation rule: a variant is eligible for random assignment only when it
-//   // has an answer key (so every learner who gets it can be graded).
+//   // Activation rule (multi-variant): a variant is eligible for random
+//   // assignment only when it has a PDF and a non-empty answer key, so every
+//   // learner who gets it can be graded. Prompt and totals are optional. (On a
+//   // single-file assignment the flag is stored but has no effect.)
 //   if (isActive) {
 //     const version = file.gradingVersionId
 //       ? await Version.findOne({ _id: file.gradingVersionId, assignmentId: slot._id, variantId: file._id }).lean()
 //       : null;
-//     if (file.gradingStatus !== "ready" || !version || !canActivateVariant(file, version.material)) {
-//       const missing = variantReadiness(file, version?.material).missing;
+//     if (!version || !canActivateVariant(file, version.material, slot)) {
+//       const missing = variantReadiness(file, version?.material, slot).missing;
 //       throw new ApiError(409, `"${file.label || file.originalName}" can't be activated yet — missing: ${missing.length ? missing.join(", ") : "answer key"}. Add it in the assignment's Variants section (or "Answer Key"), save, then activate.`);
 //     }
 //   }
+//   // A key saved before the rules were relaxed may still be marked "draft":
+//   // it is promoted to "ready" in the same guarded update.
 //   const updated = await Assignment.updateOne(
-//     { _id: slot._id, files: { $elemMatch: { _id: file._id, isDeleted: { $ne: true }, ...(isActive ? { gradingStatus: "ready", gradingVersionId: file.gradingVersionId } : {}) } } },
-//     { $set: { "files.$.isActive": isActive } },
+//     { _id: slot._id, files: { $elemMatch: { _id: file._id, isDeleted: { $ne: true }, ...(isActive ? { gradingVersionId: file.gradingVersionId } : {}) } } },
+//     { $set: { "files.$.isActive": isActive, ...(isActive ? { "files.$.gradingStatus": "ready" } : {}) } },
 //   );
 //   if (!updated.matchedCount) throw new ApiError(409, "Variant changed; refresh first");
 //   await syncLegacyFileMirror(slot._id);
@@ -930,7 +967,7 @@
 //   });
 
 //   const result = await listSlotFilesService(assignmentId, user);
-//   if (!isActive && result.stats.active === 0) {
+//   if (!isActive && result.stats.active === 0 && !result.singleFile) {
 //     result.warning =
 //       "This slot now has no active files. New learners will not get a paper until you activate or upload one.";
 //   }
@@ -1004,7 +1041,7 @@
 //     _id: pa._id,
 //     fileId: pa.fileId,
 //     fileName: f?.originalName || pa.fileName,
-//     fileState: fileState(f),
+//     fileState: fileState(f, slot?.files),
 //     method: pa.method,
 //     assignedAt: pa.assignedAt,
 //     assignedByLabel: pa.assignedByLabel,
@@ -1067,11 +1104,11 @@
 //   });
 
 //   return {
-//     slot: slotSummary(slot),
+//     slot: { ...slotSummary(slot), singleFile: isSingleFileSlot(slot) },
 //     files: (slot.files || []).map((f) => ({
 //       _id: f._id,
 //       originalName: f.originalName,
-//       state: fileState(f),
+//       state: fileState(f, slot.files),
 //     })),
 //     learners: students.map((s) => {
 //       const sub = subBy.get(idStr(s._id));
@@ -1237,7 +1274,7 @@
 
 //   const file = findFile(slot, fileId);
 //   if (!file) throw new ApiError(404, "File not found in this slot");
-//   if (!isSelectable(file)) {
+//   if (!isSelectableIn(slot.files, file)) {
 //     throw new ApiError(
 //       400,
 //       "Only active files can be assigned. Activate the file first.",
@@ -1268,7 +1305,7 @@
 //   const slot = await loadSlotForStaff(assignmentId, user);
 //   const student = await loadEnrolledStudent(studentId, slot);
 
-//   if (!(slot.files || []).some(isSelectable)) {
+//   if (!(slot.files || []).some((f) => isSelectableIn(slot.files, f))) {
 //     throw new ApiError(400, "This slot has no active files to pick from");
 //   }
 //   const current = await PaperAssignment.findOne({
@@ -1359,9 +1396,9 @@
 //     assertObjectId(fileId, "file ID");
 //     specificFile = findFile(slot, fileId);
 //     if (!specificFile) throw new ApiError(404, "File not found in this slot");
-//     if (!isSelectable(specificFile))
+//     if (!isSelectableIn(slot.files, specificFile))
 //       throw new ApiError(400, "Only active files can be assigned");
-//   } else if (!(slot.files || []).some(isSelectable)) {
+//   } else if (!(slot.files || []).some((f) => isSelectableIn(slot.files, f))) {
 //     throw new ApiError(400, "This slot has no active files to pick from");
 //   }
 
@@ -1532,7 +1569,8 @@
 //       ...slotSummary(slot),
 //       isPublished: !!slot.isPublished,
 //       fileCount: (slot.files || []).filter((f) => !f.isDeleted).length,
-//       activeFileCount: (slot.files || []).filter(isSelectable).length,
+//       activeFileCount: (slot.files || []).filter((f) => isSelectableIn(slot.files, f)).length,
+//       singleFile: isSingleFileSlot(slot),
 //       assigned,
 //       unassigned: Math.max(enrolledSet.length - assigned, 0),
 //     });
@@ -1615,7 +1653,7 @@
 //               _id: f._id,
 //               originalName: f.originalName,
 //               url: f.url,
-//               state: fileState(f),
+//               state: fileState(f, s.files),
 //             })),
 //             assignment: assignmentView(paBy.get(idStr(s._id)), s),
 //             submission: sub
@@ -1657,7 +1695,7 @@
 //   return [...ids];
 // };
 
-// export { STAFF_ROLES, SYSTEM_ACTOR, isSelectable, findFile };
+// export { STAFF_ROLES, SYSTEM_ACTOR, isSelectable, isSelectableIn, findFile };
 
 // /**
 //  * Used by the classic assignment create / edit form (single "file" field):
@@ -1674,10 +1712,6 @@
 // };
 
 // export { validatePdfUpload };
-
-
-
-
 
 
 
@@ -1853,7 +1887,7 @@ export const pickFile = (
 };
 
 /** fileId(string) → number of learners currently assigned, for one slot. */
-const countsForSlot = async (assignmentId) => {
+export const countsForSlot = async (assignmentId) => {
   const rows = await PaperAssignment.aggregate([
     {
       $match: {
@@ -1864,6 +1898,21 @@ const countsForSlot = async (assignmentId) => {
   ]);
   return new Map(rows.map((r) => [idStr(r._id), r.n]));
 };
+
+const isIoshPaper = slot => !!process.env.IOSH_PAPER_SLOT &&
+  idStr(slot._id) === process.env.IOSH_PAPER_SLOT;
+const strategyFor = slot => isIoshPaper(slot) ? "balanced-random" : PAPER_ASSIGNMENT_STRATEGY;
+
+// Never fall back to a legacy single paper while IOSH variants are being installed.
+export function pickSlotFile(slot, options = {}) {
+  if (!isIoshPaper(slot)) return pickFile(slot.files, options);
+  const ids = (process.env.IOSH_FILE_IDS || "").split(",").map(x => x.trim()).slice(0,4);
+  const pool = (slot.files || []).filter(f =>
+    ids.includes(idStr(f._id)) && isSelectable(f) && f.url);
+  if (pool.length !== 4 || new Set(pool.map(f => idStr(f._id))).size !== 4)
+    throw new ApiError(409, "Activate and configure all four IOSH papers before random allocation.");
+  return pickFile(pool, { ...options, strategy: "balanced-random" });
+}
 
 const SLOT_FIELDS =
   "_id title courseId assessmentType status isPublished createdBy createdAt file files";
@@ -2143,10 +2192,10 @@ export const assignRandomPapersToEnrollment = async ({
       try {
         slot.files = await ensureLegacyFileMigrated(slot);
         const counts =
-          PAPER_ASSIGNMENT_STRATEGY === "balanced-random"
+          strategyFor(slot) === "balanced-random"
             ? await countsForSlot(slot._id)
             : new Map();
-        const file = pickFile(slot.files, { counts });
+        const file = pickSlotFile(slot, { counts });
         if (!file) {
           summary.skippedNoFiles.push(slot.title || idStr(slot._id));
           continue;
@@ -2207,10 +2256,10 @@ export const resolveLearnerPaper = async (
 
   if (!pa && allowLazy) {
     const counts =
-      PAPER_ASSIGNMENT_STRATEGY === "balanced-random"
+      strategyFor(slot) === "balanced-random"
         ? await countsForSlot(slot._id)
         : new Map();
-    const file = pickFile(slot.files, { counts });
+    const file = pickSlotFile(slot, { counts });
     if (file) {
       ({ doc: pa } = await createAssignmentIfMissing({
         slot,
@@ -2998,10 +3047,10 @@ export const rerandomizeService = async (
     .select("fileId")
     .lean();
   const counts =
-    PAPER_ASSIGNMENT_STRATEGY === "balanced-random"
+    strategyFor(slot) === "balanced-random"
       ? await countsForSlot(slot._id)
       : new Map();
-  const file = pickFile(slot.files, { counts, excludeFileId: current?.fileId });
+  const file = pickSlotFile(slot, { counts, excludeFileId: current?.fileId });
 
   const result = await changeLearnerPaper({
     slot,
@@ -3132,7 +3181,7 @@ export const bulkAssignService = async (
     const target =
       mode === "specific"
         ? specificFile
-        : pickFile(slot.files, { counts, excludeFileId: current?.fileId });
+        : pickSlotFile(slot, { counts, excludeFileId: current?.fileId });
 
     const method =
       mode === "specific" ? "manual" : current ? "rerandomize" : "auto";

@@ -8,9 +8,15 @@
     "test": "jest",
     "seed:questions": "node src/seeder/seedQuestions.js",
     "migrate:paper-variants": "node src/scripts/migrateMultiPaperVariants.js",
-    "migrate:simple-answer-keys": "node src/scripts/migrateSimpleAnswerKeys.js"
+    "migrate:simple-answer-keys": "node src/scripts/migrateSimpleAnswerKeys.js",
+    "training:indexes": "node src/scripts/trainingIndexes.js",
+    "training:reminders": "node src/scripts/trainingReminders.js",
+    "training:backfill": "node src/scripts/backfillApprovedBatchStudents.js",
+    "test:training": "node test/training.mjs",
+    "test:integration": "node test/integration.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@google/generative-ai": "^0.24.1",
     "bcryptjs": "^3.0.0",
     "cloudinary": "^2.9.0",
@@ -24,23 +30,30 @@
     "express-rate-limit": "^7.5.0",
     "express-validator": "^7.2.0",
     "helmet": "^8.1.0",
+    "jpeg-js": "^0.4.4",
     "json2csv": "^6.0.0-alpha.2",
     "jsonwebtoken": "^9.0.3",
+    "luxon": "^3.7.2",
     "mongoose": "^8.23.0",
     "morgan": "^1.10.1",
     "multer": "^2.1.1",
     "node-fetch": "^3.3.2",
     "nodemailer": "^8.0.5",
+    "pdf-lib": "^1.17.1",
     "pdfkit": "^0.17.0",
+    "pngjs": "^7.0.0",
+    "prettier": "^3.10.3",
     "qrcode": "^1.5.4",
     "razorpay": "^2.9.6",
     "socket.io": "^4.8.3",
     "streamifier": "^0.1.1",
     "stripe": "^18.0.0",
-    "winston": "^3.17.0"
+    "winston": "^3.17.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "jest": "^30.0.0",
+    "mongodb-memory-server-core": "^12.0.0",
     "nodemon": "^3.1.0",
     "supertest": "^7.1.0"
   }
