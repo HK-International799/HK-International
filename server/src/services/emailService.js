@@ -57,8 +57,8 @@ const frontendUrl = () =>
     "",
   );
 
-const sendMail = ({ to, subject, text, html }) =>
-  getTransporter().sendMail({
+export const sendMail = ({ to, subject, text, html }) =>
+  process.env.LMS_EMAIL_DISABLED === "true" ? Promise.resolve({accepted:[]}) : getTransporter().sendMail({
     from: `"${BRAND.name}" <${process.env.EMAIL_USER}>`,
     replyTo: SIGNATURE.email || undefined,
     to,

@@ -9,3 +9,98 @@
 .react-pdf__Page__canvas {
   display: block;
 }
+
+/* Hide scrollbar but keep scrolling enabled */
+.scrollbar-hide {
+  -ms-overflow-style: none; /* IE and Edge */
+  scrollbar-width: none; /* Firefox */
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none; /* Chrome, Safari and Opera */
+}
+
+/* 3D animation perspective */
+.brand-3d-container {
+  perspective: 800px;
+  transform-style: preserve-3d;
+}
+
+/* Circular, diagonal and 3D flipping animation */
+.brand-3d-animation {
+  display: inline-block;
+  transform-style: preserve-3d;
+  transform-origin: center center;
+  animation: brand-3d-motion 8s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes brand-3d-motion {
+  /* Normal position */
+  0%, 12% {
+    transform: translate3d(0, 0, 0)
+      rotateX(0deg) rotateY(0deg) rotateZ(0deg);
+  }
+
+  /* Diagonal floating */
+  20% {
+    transform: translate3d(5px, -4px, 12px)
+      rotateX(8deg) rotateY(-10deg) rotateZ(-4deg);
+  }
+
+  /* Circular rotation */
+  32% {
+    transform: translate3d(3px, -6px, 15px)
+      rotateX(-5deg) rotateY(8deg) rotateZ(8deg);
+  }
+
+  /* 3D vertical flip */
+  45% {
+    transform: translate3d(0, -3px, 10px)
+      rotateX(0deg) rotateY(180deg) rotateZ(0deg);
+  }
+
+  /* Return from flip */
+  58% {
+    transform: translate3d(-4px, 3px, 12px)
+      rotateX(8deg) rotateY(360deg) rotateZ(-5deg);
+  }
+
+  /* Diagonal opposite movement */
+  72% {
+    transform: translate3d(-5px, -3px, 10px)
+      rotateX(-8deg) rotateY(370deg) rotateZ(5deg);
+  }
+
+  /* Horizontal flipping */
+  85% {
+    transform: translate3d(2px, -4px, 8px)
+      rotateX(180deg) rotateY(360deg) rotateZ(0deg);
+  }
+
+  /* Back to original position */
+  100% {
+    transform: translate3d(0, 0, 0)
+      rotateX(360deg) rotateY(360deg) rotateZ(0deg);
+  }
+}
+
+/* Animated gradient text */
+.animate-brand-shine {
+  background-size: 200% auto;
+  animation: brand-shine 5s linear infinite;
+}
+
+@keyframes brand-shine {
+  to {
+    background-position: 200% center;
+  }
+}
+
+/* Accessibility */
+@media (prefers-reduced-motion: reduce) {
+  .brand-3d-animation,
+  .animate-brand-shine {
+    animation: none !important;
+  }
+}

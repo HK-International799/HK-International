@@ -21,10 +21,10 @@ export const submitRegistration = async (payload) => {
   }
 };
 
-export const uploadRegistrationDocuments = async (registrationId, formData) => {
+export const uploadRegistrationDocuments = async (registrationId, formData, token) => {
   try {
     const res = await api.post(`/registration/${registrationId}/documents`, formData, {
-      headers: { "Content-Type": "multipart/form-data" },
+      headers: { "Content-Type": "multipart/form-data", ...(token?{"X-Registration-Token":token}:{}) },
     });
     return res.data?.data;
   } catch (error) {
@@ -32,9 +32,9 @@ export const uploadRegistrationDocuments = async (registrationId, formData) => {
   }
 };
 
-export const getRegistrationStatus = async (registrationId) => {
+export const getRegistrationStatus = async (registrationId, token) => {
   try {
-    const res = await api.get(`/registration/${registrationId}`);
+    const res = await api.get(`/registration/${registrationId}`,{headers:token?{"X-Registration-Token":token}:{}});
     return res.data?.data;
   } catch (error) {
     throw error.response?.data || { message: "Failed to load registration status" };

@@ -1,12 +1,13 @@
+import { legacyWrite } from "../training/history.js";
 import express from "express";
 import { createLiveClass, getAllLiveClasses, getLiveClassById, updateLiveClass, deleteLiveClass } from "../controllers/liveClassController.js";
 import authMiddleware from "../middleware/authMiddleware.js";
 import roleMiddleware from "../middleware/roleMiddleware.js";
 const router = express.Router();
 router.use(authMiddleware, roleMiddleware(["admin", "super_admin", "tutor"]));
-router.post("/", createLiveClass);
+router.post("/", legacyWrite(createLiveClass));
 router.get("/", getAllLiveClasses);
 router.get("/:id", getLiveClassById);
-router.put("/:id", updateLiveClass);
-router.delete("/:id", deleteLiveClass);
+router.put("/:id", legacyWrite(updateLiveClass));
+router.delete("/:id", legacyWrite(deleteLiveClass));
 export default router;

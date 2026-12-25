@@ -15,6 +15,7 @@ import {
 import {
   getAllBatches,
   createBatch,
+  updateBatch,
   deleteBatch,
 } from "../../services/batchService";
 
@@ -26,6 +27,7 @@ import {
   Layers,
   Trash2,
   Eye,
+  Pencil,
   Search,
 } from "lucide-react";
 
@@ -41,7 +43,8 @@ export default function Batches() {
   const [showDetail, setShowDetail] =
     useState(null);
 
-  const [form, setForm] = useState({
+  const [editing, setEditing] = useState(null);
+  const initialForm = {
     name: "",
     description: "",
     courseId: "",
@@ -50,7 +53,8 @@ export default function Batches() {
     endDate: "",
     maxStudents: 50,
     status: "upcoming",
-  });
+  };
+  const [form, setForm] = useState(initialForm);
 
   useEffect(() => {
     load();
@@ -96,9 +100,16 @@ export default function Batches() {
 
   const handleCreate = async () => {
     try {
-      await createBatch(form);
+      if (!form.name.trim() || !form.courseId || !form.startDate || !form.endDate) return alert("Name, course, start and end dates are required.");
+      if (form.endDate < form.startDate) return alert("End date must be on or after start date.");
+      if (!Number.isInteger(Number(form.maxStudents)) || Number(form.maxStudents)<1) return alert("Maximum students must be a positive whole number.");
+      if (form.status === "completed" && editing?.status !== "completed" && !confirm("Complete this batch? It will no longer accept new registrations or approvals.")) return;
+      const payload = {...form, tutorId:form.tutorId || null};
+      if (editing) await updateBatch(editing._id, payload);
+      else await createBatch(payload);
 
       setShowCreate(false);
+      setEditing(null);
 
       setForm({
         name: "",
@@ -127,7 +138,7 @@ export default function Batches() {
     try {
       await deleteBatch(id);
       load();
-    } catch {}
+    } catch (err) { alert(err.response?.data?.message || "Could not delete batch"); }
   };
 
   const filtered = batches.filter(
@@ -212,13 +223,13 @@ export default function Batches() {
           {r.startDate
             ? new Date(
                 r.startDate
-              ).toLocaleDateString()
+              ).toLocaleDateString(undefined,{timeZone:"UTC"})
             : "—"}{" "}
           →{" "}
           {r.endDate
             ? new Date(
                 r.endDate
-              ).toLocaleDateString()
+              ).toLocaleDateString(undefined,{timeZone:"UTC"})
             : "—"}
         </span>
       ),
@@ -242,6 +253,12 @@ export default function Batches() {
             />
           </button>
 
+          <button title="Edit batch" onClick={(e)=>{
+            e.stopPropagation();
+            setEditing(r);
+            setForm({...initialForm,name:r.name,description:r.description||"",courseId:r.courseId?._id||r.courseId||"",tutorId:r.tutorId?._id||r.tutorId||"",startDate:r.startDate?.slice(0,10)||"",endDate:r.endDate?.slice(0,10)||"",maxStudents:r.maxStudents,status:r.status});
+            setShowCreate(true);
+          }} className="p-2 rounded-lg hover:bg-indigo-50"><Pencil size={16}/></button>
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -268,9 +285,7 @@ export default function Batches() {
           subtitle={`${batches.length} total batches`}
           actions={
             <Button
-              onClick={() =>
-                setShowCreate(true)
-              }
+              onClick={() => {setEditing(null);setForm(initialForm);setShowCreate(true);}}
             >
               <Plus size={16} />
               Create Batch
@@ -307,7 +322,7 @@ export default function Batches() {
           onClose={() =>
             setShowCreate(false)
           }
-          title="Create Batch"
+          title={editing ? "Edit Batch" : "Create Batch"}
           size="lg"
         >
           <div className="grid md:grid-cols-2 gap-4">
@@ -476,7 +491,7 @@ export default function Batches() {
                   handleCreate
                 }
               >
-                Create Batch
+                {editing ? "Save changes" : "Create Batch"}
               </Button>
             </div>
           </div>
