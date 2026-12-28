@@ -12,6 +12,7 @@
     "training:indexes": "node src/scripts/trainingIndexes.js",
     "training:reminders": "node src/scripts/trainingReminders.js",
     "training:backfill": "node src/scripts/backfillApprovedBatchStudents.js",
+    "offline:indexes": "node src/scripts/offlineIndexes.js",
     "test:training": "node test/training.mjs",
     "test:integration": "node test/integration.mjs"
   },

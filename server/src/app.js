@@ -1,5 +1,3 @@
-
-
 // import express from "express";
 // import cors from "cors";
 // import morgan from "morgan";
@@ -19,6 +17,7 @@
 // import messageRoutes from "./routes/messageRoutes.js";
 // import notificationRoutes from "./routes/notificationRoutes.js";
 // import lessonRoutes from "./routes/lessonRoutes.js";
+// import trainingRoutes from "./training/routes.js";
 // import batchRoutes from "./routes/batchRoutes.js";
 // import liveClassRoutes from "./routes/liveClassRoutes.js";
 // import examRoutes from "./routes/examRoutes.js";
@@ -96,6 +95,7 @@
 //   rateLimit({
 //     windowMs: 15 * 60 * 1000,
 //     max: 200,
+//     skip: req => /^\/api\/training(?:\/|$)/.test(req.path),
 //   }),
 // );
 
@@ -132,6 +132,7 @@
 // app.use("/api/messages", messageRoutes);
 // app.use("/api/notifications", notificationRoutes);
 // app.use("/api/lessons", lessonRoutes);
+// app.use("/api/training", trainingRoutes);
 // app.use("/api/batches", batchRoutes);
 // app.use("/api/live-classes", liveClassRoutes);
 // app.use("/api/exams", examRoutes);
@@ -169,6 +170,11 @@
 // app.use(errorMiddleware);
 
 // export default app;
+
+
+
+
+
 
 
 
@@ -218,6 +224,7 @@ import financeRoutes from "./routes/financeRoutes.js";
 import dispatchRoutes from "./routes/dispatchRoutes.js";
 import ioshRoutes from "./iosh/routes.js";
 import paperAssignmentRoutes from "./routes/paperAssignmentRoutes.js";
+import offlineRoutes from "./offline/routes.js";
 
 
 const app = express();
@@ -271,7 +278,8 @@ app.use(
   rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 200,
-    skip: req => /^\/api\/training(?:\/|$)/.test(req.path),
+    // These have their own limits: a whole class shares one Wi-Fi address.
+    skip: req => /^\/api\/(?:(?:training|offline)(?:\/|$)|auth\/(?:login|me)$)/.test(req.path),
   }),
 );
 
@@ -332,6 +340,7 @@ app.use("/api/finance", financeRoutes);
 app.use("/api/dispatch", dispatchRoutes);
 app.use("/api/iosh", ioshRoutes);
 app.use("/api/paper-assignments", paperAssignmentRoutes);
+app.use("/api/offline", offlineRoutes);
 
 
 /* ─── 404 ─────────────────────────────────────── */
