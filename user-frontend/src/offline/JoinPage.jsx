@@ -44,8 +44,17 @@ function Alert({ children }) {
   );
 }
 
+const yesterdayIST = () =>
+  new Date(Date.now() - 24 * 60 * 60 * 1000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
 function NewLearnerForm({ joinCode, loginLink, onBack }) {
-  const [form, setForm] = useState({ name: "", email: "", mobile: "" });
+  const [form, setForm] = useState({
+    firstName: "",
+    lastName: "",
+    dateOfBirth: "",
+    email: "",
+    mobile: "",
+  });
   const [error, setError] = useState("");
   const [loginRequired, setLoginRequired] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -67,7 +76,7 @@ function NewLearnerForm({ joinCode, loginLink, onBack }) {
     }
   };
 
-  const field = (name, label, type, autoComplete) => (
+  const field = (name, label, type, autoComplete, limits = { maxLength: 50 }) => (
     <div>
       <label htmlFor={`join-${name}`} className="block text-sm font-medium text-gray-700 mb-1">
         {label}
@@ -77,7 +86,7 @@ function NewLearnerForm({ joinCode, loginLink, onBack }) {
         type={type}
         autoComplete={autoComplete}
         required
-        maxLength={name === "email" ? 254 : 100}
+        {...limits}
         value={form[name]}
         onChange={(e) => setForm({ ...form, [name]: e.target.value })}
         className={inputClass}
@@ -94,9 +103,11 @@ function NewLearnerForm({ joinCode, loginLink, onBack }) {
           <LogIn size={16} /> Log in to continue
         </Link>
       )}
-      {field("name", "Full name", "text", "name")}
-      {field("email", "Email", "email", "email")}
-      {field("mobile", "Mobile number", "tel", "tel")}
+      {field("firstName", "First name", "text", "given-name")}
+      {field("lastName", "Last name", "text", "family-name")}
+      {field("dateOfBirth", "Date of birth", "date", "bday", { min: "1900-01-01", max: yesterdayIST() })}
+      {field("email", "Email", "email", "email", { maxLength: 254 })}
+      {field("mobile", "Mobile number", "tel", "tel", { maxLength: 25 })}
       <p className="text-xs text-slate-500">We will email you a password for your next login.</p>
       <button type="submit" disabled={busy} className={`${primaryButton} w-full`}>
         {busy ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}

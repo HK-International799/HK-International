@@ -22,6 +22,9 @@ import {
   buildSort,
   parseTzOffset,
   getPeriodBoundaries,
+  learnerTypeConditions,
+  learnerTypeOf,
+  offlineLearnerIds,
 } from "../utils/learnerFilters.js";
 import {
   DEFAULT_PAGE_SIZE,
@@ -47,6 +50,7 @@ import {
   buildLearnersWorkbook,
   buildExportFilename,
 } from "../services/learnerExportService.js";
+import { OfflineEnrolment } from "../offline/models.js";
 import { assignRandomPapersToEnrollment } from "../services/paperAssignmentService.js";
 
 // ── Create User (student/tutor) ────────────────────────────────────────
@@ -271,11 +275,12 @@ async function getUsersAdvanced(req, res) {
     User.aggregate(pipeline).collation(SORT_COLLATION).allowDiskUse(true),
     User.countDocuments(filter),
   ]);
+  const offlineIds = new Set((await offlineLearnerIds(users.map((u) => u._id))).map(String));
 
   res.json({
     success: true,
     data: {
-      users,
+      users: users.map((u) => ({ ...u, learnerType: learnerTypeOf(u, offlineIds) })),
       total,
       page,
       limit,
@@ -293,6 +298,9 @@ export const getUserStats = asyncHandler(async (req, res) => {
   const filter = await buildUserFilter(req.query);
   const b = getPeriodBoundaries(parseTzOffset(req.query.tzOffset));
 
+  const types = learnerTypeConditions(await offlineLearnerIds());
+  const countType = (type) => [{ $match: types[type] }, { $count: "n" }];
+
   const countSince = (date) => [
     { $match: { createdAt: { $gte: date } } },
     { $count: "n" },
@@ -308,6 +316,10 @@ export const getUserStats = asyncHandler(async (req, res) => {
         week: countSince(b.week),
         month: countSince(b.month),
         year: countSince(b.year),
+        onlineOnly: countType("online"),
+        offlineOnly: countType("offline"),
+        onlineAndOffline: countType("both"),
+        notEnrolled: countType("none"),
       },
     },
   ]);
@@ -329,6 +341,10 @@ export const getUserStats = asyncHandler(async (req, res) => {
       registeredThisWeek: n(result?.week),
       registeredThisMonth: n(result?.month),
       registeredThisYear: n(result?.year),
+      onlineOnly: n(result?.onlineOnly),
+      offlineOnly: n(result?.offlineOnly),
+      onlineAndOffline: n(result?.onlineAndOffline),
+      notEnrolled: n(result?.notEnrolled),
     },
   });
 });
@@ -985,6 +1001,7 @@ export const buildLearnerProfileData = async (id) => {
     attendance,
     auditLogs,
     notifications,
+    offlineEnrolments,
   ] = await Promise.all([
     Registration.find({ student: id })
       .populate("course", "title")
@@ -1027,6 +1044,10 @@ export const buildLearnerProfileData = async (id) => {
       .limit(100)
       .lean(),
     Notification.find({ userId: id }).sort({ createdAt: -1 }).limit(50).lean(),
+    OfflineEnrolment.find({ learner: id, status: "active" })
+      .populate("programme", "title status")
+      .sort({ createdAt: -1 })
+      .lean(),
   ]);
 
   // Course progress (chapter completion) per enrolled course
@@ -1163,6 +1184,10 @@ export const buildLearnerProfileData = async (id) => {
       registrationDate: user.createdAt,
     },
     registrations,
+    learnerType: learnerTypeOf(user, new Set(offlineEnrolments.map((e) => String(e.learner)))),
+    offlineProgrammes: offlineEnrolments
+      .filter((e) => e.programme)
+      .map((e) => ({ _id: e.programme._id, title: e.programme.title, status: e.programme.status })),
     courses: coursesWithProgress,
     batches,
     payments: paymentsSummary,

@@ -68,14 +68,22 @@ export async function extract(p, pdf) {
     return names.map((n) => form.getTextField(n).getText()?.trim() || "");
   });
 }
-export async function report(p, pdf, questions, stage, threshold = pass(p)) {
+/** `final` = the final score, when it was entered by hand instead of added up. */
+export async function report(
+  p,
+  pdf,
+  questions,
+  stage,
+  threshold = pass(p),
+  final = validate(p, questions),
+) {
   const sum = validate(p, questions),
     doc = await PDFDocument.load(pdf);
   const ink = rgb(0.08, 0.17, 0.26),
     green = rgb(0.02, 0.48, 0.25),
     red = rgb(0.8, 0.1, 0.14);
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  fillMarkBoxes(doc, p, questions, font);
+  fillMarkBoxes(doc, p, questions, font, final);
   await margins(
     doc,
     p,
@@ -84,6 +92,7 @@ export async function report(p, pdf, questions, stage, threshold = pass(p)) {
     await PDFDocument.load(await template(p)),
     stage,
     threshold,
+    final,
   );
   const annotations = [];
   const safe = (s) => String(s).replace(/[^ -~]/g, " ");
@@ -101,7 +110,8 @@ export async function report(p, pdf, questions, stage, threshold = pass(p)) {
       792,
       16,
     );
-    write("Overall   " + sum + " / " + total(p), 434, 792, 14);
+    write("Overall   " + final + " / " + total(p), 434, 792, 14);
+    if (final !== sum) write("Question marks add up to " + sum, 434, 776, 9);
     rows.forEach((q, k) => {
       const i = start + k,
         y = 730 - k * 84,

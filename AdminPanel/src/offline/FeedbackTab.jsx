@@ -38,7 +38,7 @@ function FormEditor({ form, busy, onSave }) {
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave(questions.map(({ type, text, options, required }) => ({ type, text, options, required })));
+        onSave(questions.map(({ _id, type, text, options, required }) => ({ _id, type, text, options, required })));
       }}
     >
       {questions.map((q, index) => (
@@ -168,19 +168,26 @@ export default function FeedbackTab({ programme, onChanged }) {
             the setting off in Overview.
           </p>
         )}
-        {responses.length > 0 || readOnly ? (
-          <p className="text-sm text-gray-500">
-            {responses.length > 0
-              ? "Learners have responded, so the questions can no longer be changed."
-              : "This programme is archived."}
-          </p>
+        {readOnly ? (
+          <p className="text-sm text-gray-500">This programme is archived.</p>
         ) : (
-          <FormEditor
-            key={form?.updatedAt || "new"}
-            form={form}
-            busy={busy}
-            onSave={(questions) => act(() => saveFeedbackForm(id, questions), "Feedback form saved")}
-          />
+          <>
+            {responses.length > 0 && (
+              <p className="text-sm text-gray-500 mb-4">
+                {responses.length} {responses.length === 1 ? "learner has" : "learners have"} already responded. You can
+                still change the form: their answers stay exactly as they gave them, and questions you reword or delete
+                are shown in the results as an earlier version.
+              </p>
+            )}
+            <FormEditor
+              key={form?.version || "new"}
+              form={form}
+              busy={busy}
+              onSave={(questions) =>
+                act(() => saveFeedbackForm(id, questions, form?.version), "Feedback form saved")
+              }
+            />
+          </>
         )}
       </Card>
 
@@ -198,6 +205,7 @@ export default function FeedbackTab({ programme, onChanged }) {
                     <div key={q.id}>
                       <p className="text-sm font-medium text-gray-700 mb-2">
                         {q.text}
+                        {!q.current && <span className="ml-2 text-xs text-gray-400">(earlier version)</span>}
                         {q.average !== undefined && q.average !== null && (
                           <span className="ml-2 text-indigo-600 font-bold">{q.average} / 5</span>
                         )}
@@ -227,9 +235,9 @@ export default function FeedbackTab({ programme, onChanged }) {
                     <span className="ml-2 text-xs text-gray-400 font-normal">{formatDateTime(r.submittedAt)}</span>
                   </summary>
                   <dl className="mt-3 space-y-2 text-sm pl-4">
-                    {r.answers.map((a, i) => (
+                    {r.answers.map((a) => (
                       <div key={a.id}>
-                        <dt className="text-gray-500">{summary[i].text}</dt>
+                        <dt className="text-gray-500">{a.question}</dt>
                         <dd className="text-gray-800 whitespace-pre-wrap break-words">{a.text || "—"}</dd>
                       </div>
                     ))}

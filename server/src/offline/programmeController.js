@@ -315,6 +315,47 @@ const cellText = (cell) => {
   return String(cell.text ?? "").trim();
 };
 
+/** Excel dates and typed dates (day first) → "YYYY-MM-DD". Anything else is left to validation. */
+const cellDate = (cell) => {
+  const value = cell.value?.result ?? cell.value;
+  // ExcelJS gives calendar dates as UTC midnight.
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  const text = cellText(cell);
+  const dayFirst = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(text);
+  return dayFirst
+    ? `${dayFirst[3]}-${dayFirst[2].padStart(2, "0")}-${dayFirst[1].padStart(2, "0")}`
+    : text;
+};
+
+const IMPORT_HEADINGS = ["First name", "Last name", "Date of birth", "Email", "Mobile"];
+
+/** Empty import file. The example is on the second sheet, which is never imported. */
+export const downloadImportTemplate = asyncHandler(async (_req, res) => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Learners", { views: [{ state: "frozen", ySplit: 1 }] });
+  sheet.columns = IMPORT_HEADINGS.map((header) => ({ header, width: header === "Email" ? 32 : 20 }));
+  sheet.getRow(1).font = { bold: true };
+  sheet.getColumn(3).numFmt = "dd/mm/yyyy";
+  sheet.getColumn(5).numFmt = "@"; // keeps leading zeros and "+"
+
+  const help = workbook.addWorksheet("Instructions");
+  help.getColumn(1).width = 90;
+  help.addRows([
+    ["Fill in the Learners sheet, one learner per row. Keep the headings in the first row."],
+    ["Every column is required."],
+    ["Date of birth: DD/MM/YYYY, for example 31/01/1990."],
+    ["Mobile: 7 to 15 digits, with the country code if possible, for example +919876543210."],
+    [`Import at most ${MAX_IMPORT_ROWS} learners at a time.`],
+    ["If an email already has a learner account, that account is added and nothing in it changes."],
+  ]);
+
+  res.set({
+    "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "Content-Disposition": 'attachment; filename="learner-import-template.xlsx"',
+  });
+  return res.send(Buffer.from(await workbook.xlsx.writeBuffer()));
+});
+
 const readImportRows = async (file) => {
   if (!file) throw new ApiError(400, "Choose an Excel file");
   const isXlsx = /\.xlsx$/i.test(file.originalname || "") && file.buffer.subarray(0, 2).toString() === "PK";
@@ -336,19 +377,27 @@ const readImportRows = async (file) => {
     const heading = cellText(cell).toLowerCase();
     if (!columns.email && /e-?mail/.test(heading)) columns.email = number;
     else if (!columns.mobile && /mobile|phone/.test(heading)) columns.mobile = number;
-    else if (!columns.name && /name/.test(heading)) columns.name = number;
+    else if (!columns.dateOfBirth && /birth|^d\.?\s*o\.?\s*b/.test(heading)) columns.dateOfBirth = number;
+    else if (!columns.firstName && /first|given/.test(heading)) columns.firstName = number;
+    else if (!columns.lastName && /last|surname|family/.test(heading)) columns.lastName = number;
   });
-  if (!columns.name || !columns.email || !columns.mobile) {
-    throw new ApiError(400, "The first row must have the headings Name, Email and Mobile");
+  if (["firstName", "lastName", "dateOfBirth", "email", "mobile"].some((key) => !columns[key])) {
+    throw new ApiError(
+      400,
+      "The first row must have the headings First name, Last name, Date of birth, Email and Mobile. Download the template for a ready-made file.",
+    );
   }
 
   const rows = [];
   sheet.eachRow((row, number) => {
     if (number === 1) return;
     const input = Object.fromEntries(
-      Object.entries(columns).map(([key, column]) => [key, cellText(row.getCell(column))]),
+      Object.entries(columns).map(([key, column]) => [
+        key,
+        (key === "dateOfBirth" ? cellDate : cellText)(row.getCell(column)),
+      ]),
     );
-    if (input.name || input.email || input.mobile) rows.push({ number, input });
+    if (Object.values(input).some(Boolean)) rows.push({ number, input });
   });
   if (!rows.length) throw new ApiError(400, "The Excel file has no learners");
   if (rows.length > MAX_IMPORT_ROWS) {

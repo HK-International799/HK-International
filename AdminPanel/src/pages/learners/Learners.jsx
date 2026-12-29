@@ -41,6 +41,8 @@ import {
   toApiFilters,
   countActiveFilters,
   roleFilterLabel,
+  LEARNER_TYPE_OPTIONS,
+  learnerTypeLabel,
   describeRange,
 } from "./learnerUtils";
 
@@ -256,6 +258,11 @@ export default function Learners() {
       label: `Role: ${roleFilterLabel(filters.role)}`,
       clear: () => updateState({ filters: { role: "all" } }),
     },
+    filters.learnerType !== "all" && {
+      key: "learnerType",
+      label: `Learner type: ${learnerTypeLabel(filters.learnerType)}`,
+      clear: () => updateState({ filters: { learnerType: "all" } }),
+    },
     (filters.regFrom || filters.regTo) && {
       key: "reg",
       label: `Registered ${describeRange(filters.regFrom, filters.regTo)}`,
@@ -382,13 +389,20 @@ export default function Learners() {
             )}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Select
               aria-label="Filter by role"
               value={filters.role}
               onChange={(e) => updateState({ filters: { role: e.target.value } })}
               options={ROLE_FILTER_OPTIONS}
               className="min-w-[9.5rem]"
+            />
+            <Select
+              aria-label="Filter by learner type"
+              value={filters.learnerType}
+              onChange={(e) => updateState({ filters: { learnerType: e.target.value } })}
+              options={LEARNER_TYPE_OPTIONS}
+              className="min-w-[10.5rem]"
             />
 
             <Button

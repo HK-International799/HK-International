@@ -9,6 +9,7 @@ import {
   addLearnerToProgramme,
   createProgramme,
   deleteProgramme,
+  downloadImportTemplate,
   getCode,
   getLive,
   getProgramme,
@@ -108,6 +109,7 @@ programme.put("/tutors", adminOnly, notArchived, setTutors);
 
 programme.get("/learners", listLearners);
 programme.post("/learners", notArchived, addLearnerToProgramme);
+programme.get("/learners/import-template", downloadImportTemplate);
 programme.post("/learners/import", notArchived, uploadMemory.single("file"), importLearners);
 programme.delete("/learners/:learnerId", notArchived, removeLearner);
 

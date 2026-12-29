@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { X, SlidersHorizontal, RotateCcw } from "lucide-react";
 import { Button, Select } from "../../../components/ui";
 import SearchableSelect from "./SearchableSelect";
-import { EMPTY_FILTERS, ROLE_FILTER_OPTIONS, rangeError } from "../learnerUtils";
+import { EMPTY_FILTERS, LEARNER_TYPE_OPTIONS, ROLE_FILTER_OPTIONS, rangeError } from "../learnerUtils";
 
 function DateField({ id, label, value, onChange, min, max }) {
   return (
@@ -45,7 +45,7 @@ function RangeGroup({ title, idPrefix, from, to, onFrom, onTo, error }) {
  * applied (and no request is made) until "Apply Filters" is pressed.
  * Search is not edited here — it lives in the page's search box.
  *
- * Only filters backed by real schema fields are offered: Role, Registration
+ * Only filters backed by real data are offered: Role, Learner type, Registration
  * date, DOB, Course (User.enrolledCourses). There is no account-status or
  * email-verification field on User, so those filters are intentionally not
  * rendered.
@@ -146,6 +146,13 @@ export default function LearnerFilterDrawer({
                 value={draft.role}
                 onChange={(e) => set("role")(e.target.value)}
                 options={ROLE_FILTER_OPTIONS}
+              />
+
+              <Select
+                label="Learner Type"
+                value={draft.learnerType}
+                onChange={(e) => set("learnerType")(e.target.value)}
+                options={LEARNER_TYPE_OPTIONS}
               />
 
               <RangeGroup

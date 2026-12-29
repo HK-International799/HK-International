@@ -11,6 +11,7 @@ import {
 } from "../../services/learnerProfileService";
 import { getLearnerDispatchHistory } from "../../services/dispatchService";
 import { getRegistrationCourseLabel } from "../../utils/registrationCourse";
+import { formatDob, learnerTypeBadges } from "./learnerUtils";
 import LearnerPaperAssignments from "../../components/papers/LearnerPaperAssignments";
 import {
   ArrowLeft,
@@ -199,6 +200,11 @@ export default function LearnerProfile() {
               <Badge variant={profile.isFirstLogin ? "warning" : "success"}>
                 {profile.isFirstLogin ? "Never logged in" : "Active"}
               </Badge>
+              {learnerTypeBadges(data.learnerType).map((b) => (
+                <Badge key={b.label} variant={b.variant}>
+                  {b.label}
+                </Badge>
+              ))}
             </div>
             <p className="text-gray-500 text-sm mt-1">
               {profile.email} · {profile.mobile}
@@ -206,7 +212,7 @@ export default function LearnerProfile() {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 text-sm">
               <Info
                 label="Date of Birth"
-                value={fmtDate(profile.dateOfBirth)}
+                value={formatDob(profile.dateOfBirth)}
               />
               <Info label="Country" value={profile.country || "—"} />
               <Info
@@ -218,6 +224,12 @@ export default function LearnerProfile() {
                 value={fmtDateTime(profile.lastLoginAt)}
               />
             </div>
+            {data.offlineProgrammes?.length > 0 && (
+              <p className="text-sm text-gray-500 mt-3">
+                <span className="text-xs text-gray-400">Offline programmes: </span>
+                {data.offlineProgrammes.map((p) => p.title).join(", ")}
+              </p>
+            )}
             {(profile.fullAddress || profile.address) && (
               <p className="text-xs text-gray-400 mt-3">
                 {profile.fullAddress || profile.address}

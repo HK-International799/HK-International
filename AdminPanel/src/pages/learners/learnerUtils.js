@@ -28,9 +28,34 @@ export const formatRole = (role) =>
   role ? String(role).replace(/_/g, " ") : "—";
 
 // Keys of the filter object that live in the URL.
+// Online = has an online course. Offline = has an active Offline Training enrolment.
+export const LEARNER_TYPE_OPTIONS = [
+  { value: "all", label: "All Learner Types" },
+  { value: "online", label: "Online only" },
+  { value: "offline", label: "Offline only" },
+  { value: "both", label: "Both" },
+  { value: "none", label: "Not enrolled" },
+];
+
+export const learnerTypeLabel = (value) =>
+  LEARNER_TYPE_OPTIONS.find((o) => o.value === value)?.label || value;
+
+/** Badges of one learner. Staff accounts have no learner type. */
+export const learnerTypeBadges = (type) =>
+  ({
+    online: [{ label: "Online", variant: "primary" }],
+    offline: [{ label: "Offline", variant: "accent" }],
+    both: [
+      { label: "Online", variant: "primary" },
+      { label: "Offline", variant: "accent" },
+    ],
+    none: [{ label: "Not enrolled", variant: "default" }],
+  })[type] || [];
+
 export const FILTER_KEYS = [
   "search",
   "role",
+  "learnerType",
   "regFrom",
   "regTo",
   "dobFrom",
@@ -41,6 +66,7 @@ export const FILTER_KEYS = [
 export const EMPTY_FILTERS = {
   search: "",
   role: "all",
+  learnerType: "all",
   regFrom: "",
   regTo: "",
   dobFrom: "",
@@ -66,6 +92,9 @@ export const readStateFromParams = (params) => {
     filters: {
       search: get("search"),
       role: validRole,
+      learnerType: LEARNER_TYPE_OPTIONS.some((o) => o.value === get("learnerType"))
+        ? get("learnerType")
+        : "all",
       regFrom: isYmd(get("regFrom")) ? get("regFrom") : "",
       regTo: isYmd(get("regTo")) ? get("regTo") : "",
       dobFrom: isYmd(get("dobFrom")) ? get("dobFrom") : "",
@@ -84,7 +113,7 @@ export const stateToParams = ({ filters, page, limit, sortBy, sortOrder }) => {
   const out = {};
   for (const k of FILTER_KEYS) {
     const v = filters[k];
-    if (!v || (k === "role" && v === "all")) continue;
+    if (!v || (["role", "learnerType"].includes(k) && v === "all")) continue;
     out[k] = v;
   }
   if (page > 1) out.page = String(page);
@@ -101,7 +130,7 @@ export const toApiFilters = (filters) => {
   const params = { tzOffset: getTzOffset() };
   for (const k of FILTER_KEYS) {
     const v = typeof filters[k] === "string" ? filters[k].trim() : filters[k];
-    if (!v) continue;
+    if (!v || (k === "learnerType" && v === "all")) continue;
     params[k] = v;
   }
   // "all" is still sent so the server always runs the advanced code path.
@@ -113,6 +142,7 @@ export const toApiFilters = (filters) => {
 export const countActiveFilters = (filters) =>
   [
     filters.role && filters.role !== "all",
+    filters.learnerType && filters.learnerType !== "all",
     filters.regFrom || filters.regTo,
     filters.dobFrom || filters.dobTo,
     filters.course,

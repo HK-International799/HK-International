@@ -15,6 +15,7 @@ import {
   rangeError,
   toApiFilters,
   roleFilterLabel,
+  learnerTypeLabel,
   describeRange,
   exportFilename,
   downloadBlob,
@@ -30,15 +31,22 @@ const DEFAULT_COLUMNS = [
   "mobile",
   "dateOfBirth",
   "role",
+  "learnerType",
   "createdAt",
   "coursesEnrolled",
 ];
+
+const LEARNER_TYPE_SEEN_KEY = `${STORAGE_KEY}:learnerType`;
 
 const readRemembered = () => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
-    return Array.isArray(parsed) ? parsed.filter((k) => typeof k === "string") : null;
+    if (!Array.isArray(parsed)) return null;
+    const keys = parsed.filter((k) => typeof k === "string");
+    // Selections remembered before Learner Type existed get it once.
+    const isOld = !localStorage.getItem(LEARNER_TYPE_SEEN_KEY);
+    return isOld && !keys.includes("learnerType") ? [...keys, "learnerType"] : keys;
   } catch {
     return null;
   }
@@ -47,6 +55,7 @@ const readRemembered = () => {
 const remember = (keys) => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(keys));
+    localStorage.setItem(LEARNER_TYPE_SEEN_KEY, "1");
   } catch {
     /* storage unavailable — not critical */
   }
@@ -160,6 +169,9 @@ export default function ExportLearnersModal({
   const appliedChips = [
     filters.search && `Search: “${filters.search}”`,
     filters.role && filters.role !== "all" && `Role: ${roleFilterLabel(filters.role)}`,
+    filters.learnerType &&
+      filters.learnerType !== "all" &&
+      `Learner type: ${learnerTypeLabel(filters.learnerType)}`,
     (filters.dobFrom || filters.dobTo) &&
       `DOB: ${describeRange(filters.dobFrom, filters.dobTo)}`,
     filters.course && `Course: ${courseTitle || "Selected course"}`,

@@ -69,12 +69,13 @@ export async function margins(
   templateDoc,
   stage,
   threshold,
+  final,
 ) {
   const spec = scheme(p);
   const layout = maps[p - 1],
     pages = doc.getPages();
   const form = templateDoc.getForm();
-  const score = questions.reduce((n, q) => n + q.score, 0);
+  const score = final ?? questions.reduce((n, q) => n + q.score, 0);
   for (const [pageIndex, page] of pages.entries()) {
     const ref = templateDoc.getPages()[pageIndex];
     const { width, height } = page.getSize();
@@ -180,7 +181,7 @@ export async function margins(
     );
   }
 }
-export function fillMarkBoxes(doc, p, questions, font) {
+export function fillMarkBoxes(doc, p, questions, font, final) {
   if (p === 5) return;
   const sum = (qs) => qs.reduce((s, q) => s + q.score, 0);
   for (const field of doc.getForm().getFields()) {
@@ -195,7 +196,7 @@ export function fillMarkBoxes(doc, p, questions, font) {
             questions.filter((_, i) => maps[p - 1][i].page === Number(page[1])),
           )
         : /^total marks$/i.test(name)
-          ? sum(questions)
+          ? (final ?? sum(questions))
           : null;
     if (score == null) continue;
     field.setText(String(score));

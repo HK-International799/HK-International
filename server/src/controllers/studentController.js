@@ -64,7 +64,7 @@ export const getStudentDashboard = async (req, res) => {
 
     const submissions = await Submission.find({
       studentId: req.user._id,
-    }).select("-aiDraft -gradingHistory -gradingError");
+    }).select("-aiDraft -gradingHistory -gradingError -scoreSource -variantQuestionGrades.aiScore");
 
     const pendingAssignments = assignments.filter(
       (a) =>

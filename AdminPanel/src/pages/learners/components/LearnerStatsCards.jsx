@@ -7,6 +7,10 @@ import {
   CalendarDays,
   CalendarRange,
   CalendarClock,
+  Monitor,
+  School,
+  Layers,
+  UserX,
 } from "lucide-react";
 import { StatCard } from "../../../components/ui";
 
@@ -15,6 +19,10 @@ const CARDS = [
   { key: "students", title: "Students", icon: GraduationCap, color: "primary" },
   { key: "tutors", title: "Tutors", icon: UserCheck, color: "accent" },
   { key: "admins", title: "Admins", icon: ShieldCheck, color: "danger" },
+  { key: "onlineOnly", title: "Online Only", icon: Monitor, color: "primary" },
+  { key: "offlineOnly", title: "Offline Only", icon: School, color: "accent" },
+  { key: "onlineAndOffline", title: "Online and Offline", icon: Layers, color: "success" },
+  { key: "notEnrolled", title: "Not Enrolled", icon: UserX, color: "danger" },
   { key: "registeredToday", title: "Registered Today", icon: CalendarCheck, color: "success" },
   { key: "registeredThisWeek", title: "This Week", icon: CalendarDays, color: "success" },
   { key: "registeredThisMonth", title: "This Month", icon: CalendarRange, color: "success" },
@@ -22,7 +30,7 @@ const CARDS = [
 ];
 
 /**
- * Eight stat cards, reusing the admin panel's existing <StatCard>.
+ * Stat cards, reusing the admin panel's existing <StatCard>.
  * Values come from GET /admin/users/stats with the page's active filters,
  * so they recompute whenever filters change.
  */

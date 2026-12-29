@@ -157,6 +157,9 @@ const feedbackFormSchema = new Schema(
         required: { type: Boolean, default: true },
       },
     ],
+    // Goes up with every change to the questions. Forms saved before this field
+    // existed count as version 1.
+    version: { type: Number, default: 1 },
     isOpen: { type: Boolean, default: false },
   },
   options,
@@ -168,6 +171,10 @@ const feedbackResponseSchema = new Schema(
     programme: { type: id, ref: "OfflineProgramme", required: true },
     learner: { type: id, ref: "User", required: true },
     answers: { type: Schema.Types.Mixed, default: {} }, // keyed by question id
+    // Copy of the questions this learner answered, so later edits to the form never
+    // change what an answer means. Null = the form has not been edited since.
+    formVersion: { type: Number, default: null },
+    questionSnapshot: { type: Schema.Types.Mixed, default: null },
   },
   options,
 );

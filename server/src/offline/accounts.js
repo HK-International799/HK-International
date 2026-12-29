@@ -4,12 +4,14 @@ import User from "../models/User.js";
 import ApiError from "../utils/ApiError.js";
 import emailService from "../services/emailService.js";
 import { OfflineEnrolment } from "./models.js";
-import { cleanEmail, cleanMobile, cleanText, isDuplicateKey } from "./helpers.js";
+import { cleanDateOfBirth, cleanEmail, cleanMobile, cleanText, isDuplicateKey } from "./helpers.js";
 
 const EMAIL_MAX_WAIT_MS = 8000;
 
 export const cleanLearnerInput = (body) => ({
-  name: cleanText(body?.name, "Name", { max: 100 }),
+  firstName: cleanText(body?.firstName, "First name", { max: 50 }),
+  lastName: cleanText(body?.lastName, "Last name", { max: 50 }),
+  dateOfBirth: cleanDateOfBirth(body?.dateOfBirth),
   email: cleanEmail(body?.email),
   mobile: cleanMobile(body?.mobile),
 });
@@ -37,7 +39,10 @@ const sendPassword = async (email, password) => {
  * registration). Returns null when the email is already in use: an existing
  * account is never changed.
  */
-export const createLearner = async ({ name, email, mobile }, registeredVia) => {
+export const createLearner = async (
+  { firstName, lastName, dateOfBirth, email, mobile },
+  registeredVia,
+) => {
   if (await User.exists({ email })) return null;
 
   const password = crypto.randomBytes(6).toString("hex");
@@ -46,7 +51,10 @@ export const createLearner = async ({ name, email, mobile }, registeredVia) => {
   let user;
   try {
     user = await User.create({
-      name,
+      name: `${firstName} ${lastName}`,
+      firstName,
+      lastName,
+      dateOfBirth,
       email,
       mobile,
       passwordHash,

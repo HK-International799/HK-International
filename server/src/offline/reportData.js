@@ -2,7 +2,14 @@ import { ATTENDED, OfflineAttendance, OfflineAuditLog, OfflineEnrolment } from "
 import { formatDay, formatIST, personOf, round2 } from "./helpers.js";
 import { questionMarks } from "./attemptService.js";
 import { programmeResults, resultLabel } from "./resultService.js";
-import { answerText, loadFeedback, summariseFeedback } from "./feedbackController.js";
+import {
+  answerFor,
+  answerText,
+  loadFeedback,
+  questionsAnswered,
+  reportQuestions,
+  summariseFeedback,
+} from "./feedbackController.js";
 
 // Every report is a list of tables: { sheet, title, columns: [{ label, width }], rows }.
 // `width` is relative; the Excel and PDF writers scale it.
@@ -213,7 +220,9 @@ export const questionTables = async (programme, data) => {
 // ── Feedback ───────────────────────────────────────────────────────────────
 export const feedbackTables = async (programme, forPdf = false) => {
   const { form, responses } = await loadFeedback(programme._id);
-  const questions = form?.questions || [];
+  const questions = form ? reportQuestions(form, responses) : [];
+  // Deleted or reworded questions keep their answers under the old wording.
+  const heading = (q) => (q.current ? q.text : `${q.text} (earlier version)`);
   const summary = form ? summariseFeedback(form, responses) : [];
 
   const overview = {
@@ -229,7 +238,7 @@ export const feedbackTables = async (programme, forPdf = false) => {
     ],
     rows: summary.map((q, i) => [
       i + 1,
-      q.text,
+      heading(q),
       titleCase(q.type),
       q.count,
       q.average ?? "",
@@ -237,10 +246,7 @@ export const feedbackTables = async (programme, forPdf = false) => {
     ]),
   };
 
-  const answerOf = (r, q) => {
-    const raw = r.answers?.[String(q._id)];
-    return q.type === "rating" && raw !== undefined ? raw : answerText(q, raw);
-  };
+  const answerOf = (r, q) => answerFor(form, r, q);
   // One column per question works in Excel; on paper each question is a table.
   if (!forPdf) {
     return [
@@ -252,7 +258,7 @@ export const feedbackTables = async (programme, forPdf = false) => {
           column("Name", 24),
           column("Email", 28),
           column("Submitted", 20),
-          ...questions.map((q) => column(q.text, q.type === "text" ? 40 : 22)),
+          ...questions.map((q) => column(heading(q), q.type === "text" ? 40 : 22)),
         ],
         rows: responses.map((r) => {
           const person = personOf(r.learner);
@@ -264,7 +270,7 @@ export const feedbackTables = async (programme, forPdf = false) => {
   return [
     overview,
     ...questions.map((q, i) => ({
-      title: `${i + 1}. ${q.text}`,
+      title: `${i + 1}. ${heading(q)}`,
       columns: [column("Name", 24), column("Answer", 70)],
       rows: responses
         .map((r) => [personOf(r.learner).name, answerOf(r, q)])
@@ -357,7 +363,7 @@ export const learnerTables = async (programme, learnerId) => {
         {
           title: "Feedback",
           columns: [column("Question", 46), column("Answer", 50)],
-          rows: form.questions.map((q) => [
+          rows: questionsAnswered(form, response).map((q) => [
             q.text,
             answerText(q, response.answers?.[String(q._id)]) || "Not answered",
           ]),

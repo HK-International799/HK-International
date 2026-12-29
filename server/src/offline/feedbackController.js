@@ -1,20 +1,38 @@
 import asyncHandler from "../utils/asyncHandler.js";
 import ApiError from "../utils/ApiError.js";
 import apiResponse from "../utils/apiResponse.js";
+import mongoose from "mongoose";
 import {
   FEEDBACK_TYPES,
   OfflineFeedbackForm,
   OfflineFeedbackResponse,
 } from "./models.js";
-import { cleanEnum, cleanText, isDuplicateKey, personOf, round2 } from "./helpers.js";
+import { audit, cleanEnum, cleanText, isDuplicateKey, personOf, round2 } from "./helpers.js";
 
 export const MAX_RATING = 5;
 const MAX_QUESTIONS = 40;
 
-const cleanQuestions = (value) => {
+const versionOf = (form) => form.version || 1;
+
+const snapshotOf = (form) =>
+  form.questions.map((q) => ({
+    _id: String(q._id),
+    type: q.type,
+    text: q.text,
+    options: [...q.options],
+    required: q.required !== false,
+  }));
+
+/**
+ * Existing questions keep their id. A question whose type changed is a new
+ * question, because its old answers no longer fit.
+ */
+const cleanQuestions = (value, current = []) => {
   if (!Array.isArray(value) || !value.length || value.length > MAX_QUESTIONS) {
     throw new ApiError(400, `Add between 1 and ${MAX_QUESTIONS} questions`);
   }
+  const typeOf = new Map(current.map((q) => [q._id, q.type]));
+  const usedIds = new Set();
   return value.map((question, index) => {
     const label = `Question ${index + 1}`;
     const type = cleanEnum(question?.type, `${label} type`, FEEDBACK_TYPES);
@@ -28,7 +46,12 @@ const cleanQuestions = (value) => {
         throw new ApiError(400, `${label} has two identical options`);
       }
     }
+    let id = typeof question._id === "string" ? question._id : "";
+    if (usedIds.has(id)) throw new ApiError(400, `${label} is in the form twice`);
+    if (typeOf.get(id) !== type) id = String(new mongoose.Types.ObjectId());
+    usedIds.add(id);
     return {
+      _id: id,
       type,
       text: cleanText(question.text, `${label} text`, { max: 1000 }),
       options,
@@ -37,13 +60,42 @@ const cleanQuestions = (value) => {
   });
 };
 
+/** The questions exactly as this learner saw them. */
+export const questionsAnswered = (form, response) => response.questionSnapshot || form.questions;
+
+const wording = (q) => JSON.stringify([String(q._id), q.type, q.text]);
+
+/**
+ * Every question to report on: the current form first, then earlier wordings and
+ * deleted questions that still have responses. Options are merged by their text.
+ */
+export const reportQuestions = (form, responses) => {
+  const groups = new Map();
+  const add = (q, current) => {
+    const key = wording(q);
+    if (!groups.has(key)) {
+      groups.set(key, { key, type: q.type, text: q.text, options: [], current });
+    }
+    const group = groups.get(key);
+    for (const option of q.options) if (!group.options.includes(option)) group.options.push(option);
+  };
+  form.questions.forEach((q) => add(q, true));
+  for (const response of responses) questionsAnswered(form, response).forEach((q) => add(q, false));
+  return [...groups.values()];
+};
+
+/** One learner's answer to a report question: a rating number or readable text. */
+export const answerFor = (form, response, group) => {
+  const question = questionsAnswered(form, response).find((q) => wording(q) === group.key);
+  if (!question) return ""; // this learner was not asked
+  const raw = response.answers?.[String(question._id)];
+  return question.type === "rating" ? (raw ?? "") : answerText(question, raw);
+};
+
 export const summariseFeedback = (form, responses) =>
-  form.questions.map((q) => {
-    const key = String(q._id);
-    const answers = responses
-      .map((r) => r.answers?.[key])
-      .filter((a) => a !== undefined && a !== null && a !== "");
-    const base = { id: key, type: q.type, text: q.text, count: answers.length };
+  reportQuestions(form, responses).map((q) => {
+    const answers = responses.map((r) => answerFor(form, r, q)).filter((a) => a !== "");
+    const base = { id: q.key, type: q.type, text: q.text, current: q.current, count: answers.length };
     if (q.type === "rating") {
       return {
         ...base,
@@ -59,9 +111,9 @@ export const summariseFeedback = (form, responses) =>
     if (q.type === "choice") {
       return {
         ...base,
-        counts: q.options.map((label, i) => ({
+        counts: q.options.map((label) => ({
           label,
-          count: answers.filter((a) => a === i).length,
+          count: answers.filter((a) => a === label).length,
         })),
       };
     }
@@ -90,14 +142,15 @@ export const loadFeedback = async (programmeId) => {
 export const getFeedback = asyncHandler(async (req, res) => {
   const { form, responses } = await loadFeedback(req.programme._id);
   return apiResponse(res, 200, "Feedback fetched", {
-    form,
+    form: form && { ...form, version: versionOf(form) },
     summary: form ? summariseFeedback(form, responses) : [],
     responses: responses.map((r) => ({
       _id: r._id,
       learner: personOf(r.learner),
       submittedAt: r.createdAt,
-      answers: form.questions.map((q) => ({
+      answers: questionsAnswered(form, r).map((q) => ({
         id: String(q._id),
+        question: q.text,
         text: answerText(q, r.answers?.[String(q._id)]),
       })),
     })),
@@ -105,15 +158,46 @@ export const getFeedback = asyncHandler(async (req, res) => {
 });
 
 export const saveFeedbackForm = asyncHandler(async (req, res) => {
-  const questions = cleanQuestions(req.body?.questions);
-  if (await OfflineFeedbackResponse.exists({ programme: req.programme._id })) {
-    throw new ApiError(409, "Learners have already responded, so the questions cannot be changed");
+  const programme = req.programme._id;
+  const current = await OfflineFeedbackForm.findOne({ programme }).lean();
+  const changed = () =>
+    new ApiError(409, "This form was changed by someone else. Reload the page and make your changes again.");
+  if (current && req.body?.version !== versionOf(current)) throw changed();
+
+  const before = current ? snapshotOf(current) : [];
+  const questions = cleanQuestions(req.body?.questions, before);
+  if (current && JSON.stringify(questions) === JSON.stringify(before)) {
+    return apiResponse(res, 200, "Feedback form saved", { ...current, version: versionOf(current) });
   }
-  const form = await OfflineFeedbackForm.findOneAndUpdate(
-    { programme: req.programme._id },
-    { $set: { questions }, $setOnInsert: { isOpen: false } },
-    { new: true, upsert: true },
+
+  if (!current) {
+    try {
+      const form = await OfflineFeedbackForm.create({ programme, questions });
+      return apiResponse(res, 200, "Feedback form saved", form);
+    } catch (err) {
+      if (isDuplicateKey(err)) throw changed();
+      throw err;
+    }
+  }
+
+  // Responses from before question copies existed get theirs now, while the form
+  // still reads the way those learners saw it.
+  await OfflineFeedbackResponse.updateMany(
+    { programme, questionSnapshot: null },
+    { $set: { questionSnapshot: before, formVersion: versionOf(current) } },
+    { timestamps: false },
   );
+  const form = await OfflineFeedbackForm.findOneAndUpdate(
+    { _id: current._id, version: current.version ?? null },
+    { $set: { questions, version: versionOf(current) + 1 } },
+    { new: true },
+  );
+  if (!form) throw changed();
+  await audit(req, "feedback_form_changed", {
+    target: `Version ${form.version}`,
+    before,
+    after: questions,
+  });
   return apiResponse(res, 200, "Feedback form saved", form);
 });
 
@@ -141,6 +225,7 @@ export const getMyFeedback = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "Feedback fetched", {
     state: response ? "submitted" : form?.isOpen ? "open" : "closed",
     submittedAt: response?.createdAt || null,
+    version: canAnswer ? versionOf(form) : null,
     questions: canAnswer
       ? form.questions.map((q) => ({
           id: String(q._id),
@@ -181,12 +266,20 @@ const cleanAnswers = (form, value) => {
 export const submitMyFeedback = asyncHandler(async (req, res) => {
   const form = await OfflineFeedbackForm.findOne({ programme: req.programme._id });
   if (!form?.isOpen) throw new ApiError(409, "Feedback is not open");
+  // Pages opened before this check existed send no version; version 1 is all they can have.
+  if ((req.body?.version ?? 1) !== versionOf(form)) {
+    throw new ApiError(409, "The feedback form was updated. Please reload it and check your answers.", {
+      formUpdated: true,
+    });
+  }
   try {
     await OfflineFeedbackResponse.create({
       form: form._id,
       programme: req.programme._id,
       learner: req.user._id,
       answers: cleanAnswers(form, req.body?.answers),
+      formVersion: versionOf(form),
+      questionSnapshot: snapshotOf(form),
     });
   } catch (err) {
     if (isDuplicateKey(err)) throw new ApiError(409, "You have already submitted your feedback");

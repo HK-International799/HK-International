@@ -1,11 +1,13 @@
 import { useCallback, useRef, useState } from "react";
-import { Upload, UserMinus, UserPlus } from "lucide-react";
+import { Download, Upload, UserMinus, UserPlus } from "lucide-react";
 import { Badge, Button, DataTable, Input, Modal } from "../components/ui";
-import { addLearner, importLearners, listLearners, removeLearner } from "./offlineService";
+import { addLearner, downloadImportTemplate, importLearners, listLearners, removeLearner } from "./offlineService";
 import { LoadError, Loading, Notice, formatDateTime, useLoad, useNotice } from "./shared";
 
 const SOURCES = { qr: "QR / code", link: "Join link", admin: "Added by staff", import: "Excel" };
-const EMPTY = { name: "", email: "", mobile: "" };
+const EMPTY = { firstName: "", lastName: "", dateOfBirth: "", email: "", mobile: "" };
+const yesterdayIST = () =>
+  new Date(Date.now() - 24 * 60 * 60 * 1000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 const importMessage = (result) => {
   const lines = [
@@ -138,8 +140,16 @@ export default function LearnersTab({ programme, onChanged }) {
       </div>
       {!readOnly && (
         <p className="text-xs text-gray-400 mb-4">
-          The Excel file needs the headings Name, Email and Mobile in the first row (up to 200 learners).
-          New learners get their password by email.
+          The Excel file needs the headings First name, Last name, Date of birth (DD/MM/YYYY), Email and Mobile in
+          the first row (up to 200 learners). New learners get their password by email.{" "}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run(() => downloadImportTemplate(id))}
+            className="inline-flex items-center gap-1 text-indigo-600 font-medium hover:underline"
+          >
+            <Download size={12} /> Download template
+          </button>
         </p>
       )}
 
@@ -152,7 +162,9 @@ export default function LearnersTab({ programme, onChanged }) {
       <Modal open={showAdd} onClose={() => setShowAdd(false)} title="Add learner" size="sm">
         <Notice notice={notice} />
         <form onSubmit={handleAdd} className="space-y-4">
-          <Input label="Name *" required maxLength={100} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <Input label="First name *" required maxLength={50} value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
+          <Input label="Last name *" required maxLength={50} value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
+          <Input label="Date of birth *" type="date" required min="1900-01-01" max={yesterdayIST()} value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} />
           <Input label="Email *" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           <Input label="Mobile *" type="tel" required value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
           <p className="text-xs text-gray-400">

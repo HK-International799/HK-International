@@ -10,11 +10,16 @@ const optionClass = (selected) =>
       : "border-slate-100 bg-slate-50/60 text-slate-700 hover:border-indigo-200"
   }`;
 
+// Answers are kept under the exact question, so after the form is updated only the
+// answers to unchanged questions are still filled in.
+const keyOf = (q) => JSON.stringify([q.id, q.type, q.text, q.options]);
+
 export default function FeedbackTab({ programme }) {
   const load = useCallback(() => getFeedback(programme._id), [programme._id]);
   const { data, error, reload } = useLoad(load);
   const [answers, setAnswers] = useState({});
   const [sendError, setSendError] = useState("");
+  const [formUpdated, setFormUpdated] = useState(false);
   const [busy, setBusy] = useState(false);
 
   if (error) return <LoadError message={error} onRetry={reload} />;
@@ -26,15 +31,16 @@ export default function FeedbackTab({ programme }) {
     return <Empty icon={MessageSquare} title="Feedback is not open" text="Your tutor will open it during the programme." />;
   }
 
-  const answer = (id, value) => {
-    setAnswers({ ...answers, [id]: value });
+  const valueOf = (q) => answers[keyOf(q)];
+  const answer = (q, value) => {
+    setAnswers({ ...answers, [keyOf(q)]: value });
     setSendError("");
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     const missing = data.questions.findIndex(
-      (q) => q.required && (answers[q.id] === undefined || String(answers[q.id]).trim() === ""),
+      (q) => q.required && (valueOf(q) === undefined || String(valueOf(q)).trim() === ""),
     );
     if (missing !== -1) {
       setSendError(`Please answer question ${missing + 1}`);
@@ -43,13 +49,24 @@ export default function FeedbackTab({ programme }) {
     setBusy(true);
     setSendError("");
     try {
-      await submitFeedback(programme._id, answers);
+      const values = Object.fromEntries(data.questions.map((q) => [q.id, valueOf(q)]));
+      await submitFeedback(programme._id, values, data.version);
       await reload();
     } catch (err) {
       setSendError(errorText(err));
+      setFormUpdated(!!err.response?.data?.details?.formUpdated);
     } finally {
       setBusy(false);
     }
+  };
+
+  const reloadForm = async () => {
+    setBusy(true);
+    await reload();
+    setFormUpdated(false);
+    setSendError("");
+    setBusy(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   return (
@@ -68,10 +85,10 @@ export default function FeedbackTab({ programme }) {
                   <button
                     key={n}
                     type="button"
-                    aria-pressed={answers[q.id] === n}
+                    aria-pressed={valueOf(q) === n}
                     aria-label={`${n} out of 5`}
-                    onClick={() => answer(q.id, n)}
-                    className={`py-3 text-center font-bold ${optionClass(answers[q.id] === n)}`}
+                    onClick={() => answer(q, n)}
+                    className={`py-3 text-center font-bold ${optionClass(valueOf(q) === n)}`}
                   >
                     {n}
                   </button>
@@ -89,9 +106,9 @@ export default function FeedbackTab({ programme }) {
                 <button
                   key={i}
                   type="button"
-                  aria-pressed={answers[q.id] === i}
-                  onClick={() => answer(q.id, i)}
-                  className={`w-full text-left px-4 py-3 ${optionClass(answers[q.id] === i)}`}
+                  aria-pressed={valueOf(q) === i}
+                  onClick={() => answer(q, i)}
+                  className={`w-full text-left px-4 py-3 ${optionClass(valueOf(q) === i)}`}
                 >
                   {option}
                 </button>
@@ -103,8 +120,8 @@ export default function FeedbackTab({ programme }) {
               rows={4}
               maxLength={3000}
               aria-label={q.text}
-              value={answers[q.id] || ""}
-              onChange={(e) => answer(q.id, e.target.value)}
+              value={valueOf(q) || ""}
+              onChange={(e) => answer(q, e.target.value)}
               className={inputClass}
             />
           )}
@@ -115,9 +132,15 @@ export default function FeedbackTab({ programme }) {
           <AlertCircle size={16} className="shrink-0 mt-0.5" /> {sendError}
         </p>
       )}
-      <button type="submit" disabled={busy} className={`${primaryButton} w-full sm:w-auto`}>
-        {busy ? "Sending..." : "Send feedback"}
-      </button>
+      {formUpdated ? (
+        <button type="button" disabled={busy} onClick={reloadForm} className={`${primaryButton} w-full sm:w-auto`}>
+          {busy ? "Loading..." : "Reload form"}
+        </button>
+      ) : (
+        <button type="submit" disabled={busy} className={`${primaryButton} w-full sm:w-auto`}>
+          {busy ? "Sending..." : "Send feedback"}
+        </button>
+      )}
     </form>
   );
 }

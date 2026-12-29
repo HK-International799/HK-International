@@ -106,6 +106,20 @@ export const isCalendarDate = (value) =>
   /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   DateTime.fromISO(value, { zone: ZONE }).isValid;
 
+/**
+ * Date of birth ("YYYY-MM-DD") → UTC midnight, the way online registration stores
+ * it. Read it back in UTC only, so no time zone can move it to another day.
+ */
+export const cleanDateOfBirth = (value) => {
+  const text = cleanText(value, "Date of birth", { max: 30 });
+  if (!isCalendarDate(text)) throw new ApiError(400, "Enter a valid date of birth");
+  if (text >= todayIST()) throw new ApiError(400, "Date of birth must be in the past");
+  if (DateTime.now().setZone(ZONE).year - Number(text.slice(0, 4)) > 120) {
+    throw new ApiError(400, "Enter a valid date of birth");
+  }
+  return new Date(`${text}T00:00:00.000Z`);
+};
+
 export const programmeToday = (programme) =>
   programme.days.find((day) => day.date === todayIST()) || null;
 

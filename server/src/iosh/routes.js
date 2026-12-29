@@ -347,7 +347,9 @@ router.get("/:id/:kind/:format", async (req, res) => {
       const pdf = await original(s);
       if (
         !questions.length ||
-        validate(p, questions) !== (draft ? s.aiDraft.score : s.totalScore) ||
+        // A final score entered by hand may differ from the question marks.
+        (validate(p, questions) !== (draft ? s.aiDraft.score : s.totalScore) &&
+          (draft || s.scoreSource !== "manual")) ||
         (draft && s.aiDraft.snapshot.originalSHA256 !== digest(pdf))
       )
         throw new ApiError(409, "Reconcile marks or source before export");
@@ -362,6 +364,7 @@ router.get("/:id/:kind/:format", async (req, res) => {
               ? "Awaiting approval"
               : "Reviewed",
           s.variantPassingMarks ?? pass(p),
+          draft ? undefined : s.totalScore,
         )
       ).bytes;
     }

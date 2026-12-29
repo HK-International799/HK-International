@@ -56,6 +56,6 @@ export const submitAttempt = async (id, attemptId) =>
 
 // ── Feedback and result ──────────────────────────────────────────────────────
 export const getFeedback = async (id) => unwrap(await api.get(`${base(id)}/feedback`));
-export const submitFeedback = async (id, answers) =>
-  unwrap(await api.post(`${base(id)}/feedback`, { answers }));
+export const submitFeedback = async (id, answers, version) =>
+  unwrap(await api.post(`${base(id)}/feedback`, { answers, version }));
 export const getResult = async (id) => unwrap(await api.get(`${base(id)}/result`));
